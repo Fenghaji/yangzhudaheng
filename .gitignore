@@ -1,0 +1,20 @@
+# 运行时产物
+养猪存档.txt
+养猪存档.txt.bak
+崩溃日志.txt
+
+# 编译产物（发布版 exe 在根目录单独提交）
+build/*.exe
+build/*.pdb
+build/*.out
+build/*.err
+build/st.txt*
+build/e2.txt*
+build/ui.txt*
+build/PigTest/
+
+# 编辑器 / 系统
+.vs/
+*.user
+Thumbs.db
+desktop.ini

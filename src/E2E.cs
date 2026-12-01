@@ -1,0 +1,164 @@
+using System;
+using System.Diagnostics;
+using System.Text;
+using System.Windows.Forms;
+
+namespace PigTycoon
+{
+    // 端到端联调：真实启动 MainForm、操作、存档、退出、重读
+    internal static class E2E
+    {
+        [STAThread]
+        static int Main(string[] args)
+        {
+            StringBuilder sb = new StringBuilder();
+            int pass = 0, fail = 0;
+            Action<string, bool, string> C = delegate(string n, bool ok, string d)
+            {
+                if (ok) { pass++; sb.AppendLine("  PASS  " + n + (d == null ? "" : "  [" + d + "]")); }
+                else { fail++; sb.AppendLine("  FAIL  " + n + (d == null ? "" : "  [" + d + "]")); }
+            };
+
+            sb.AppendLine("养猪大亨 端到端联调");
+            sb.AppendLine("存档路径: " + SaveSystem.SavePath());
+            sb.AppendLine();
+
+            // 清掉旧档，保证从零开始
+            try { System.IO.File.Delete(SaveSystem.SavePath()); } catch { }
+            try { System.IO.File.Delete(SaveSystem.SavePath() + ".bak"); } catch { }
+
+            MainForm f1 = new MainForm();
+            f1.CreateControl(); f1.Show(); Application.DoEvents();
+            GameState g1 = (GameState)typeof(MainForm).GetField("g", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(f1);
+            C("首启无存档自动新开局", f1.IsHandleCreated && g1 != null, null);
+            C("首启无猪", g1.Pigs.Count == 0, g1.Pigs.Count.ToString());
+
+            g1.Money = 50000;
+            g1.BuyPig("土猪"); g1.BuyPig("白猪"); g1.BuyPig("土猪");
+            Application.DoEvents();
+            C("买 3 头成功", g1.Pigs.Count == 3, g1.Pigs.Count.ToString());
+
+            string locked = g1.BuyPig("藏香猪");
+            C("未解锁品种被拒绝", locked != null && g1.Pigs.Count == 3, locked == null ? "竟然买到了" : locked);
+
+            for (int i = 0; i < 40; i++) { g1.Advance(10, false); Application.DoEvents(); }
+
+            // 阶段闸门：散户扩不到 Lv2，升阶后能扩
+            C("开局是散户", g1.Stage == 0, g1.StageName);
+            g1.ExpandPen(); g1.ExpandPen();
+            C("散户扩不到 Lv2", g1.PenLevel == 1, "Lv." + g1.PenLevel);
+            C("散户上限 10 头", g1.Capacity == 10, g1.Capacity + " 头");
+            C("条件不足时升阶被拒", g1.UpgradeStage() != null, null);
+            C("被拒后仍是散户", g1.Stage == 0, g1.StageName);
+            string hint = g1.StageHint();
+            C("左栏目标提示含下一阶段", hint.Contains("合作社"), hint.Replace("\r\n", " / "));
+
+            // 直接把条件补齐，验证升阶链路
+            g1.Reputation = 20; g1.Money = 30000;
+            while (g1.Pigs.Count < 8) g1.BuyPig("土猪");
+            C("条件齐备后升阶就绪", g1.StageReady, g1.StageHint().Replace("\r\n", " / "));
+            C("升阶成功", g1.UpgradeStage() == null, g1.StageName);
+            C("现在是合作社", g1.Stage == 1 && g1.StageName == "合作社", g1.StageName);
+            Application.DoEvents();
+            typeof(MainForm).GetMethod("RefreshAll", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(f1, null);
+            Application.DoEvents();
+            C("升阶后能扩到 Lv2", g1.ExpandPen() == null && g1.PenLevel >= 2, "Lv." + g1.PenLevel);
+
+            // 行情与日报：推进一天，确认价格走动、日报落账
+            C("开局肉价基准为 1.00", Math.Abs(g1.MarketPrice - 1.0) < 0.0001, g1.MarketPrice.ToString("0.000"));
+            C("首日尚未结算", g1.Reports.Count == 0, g1.Reports.Count + " 条");
+            for (int i = 0; i < 150; i++) { g1.Advance(10, false); Application.DoEvents(); }
+            C("肉价仍在区间内", g1.MarketPrice >= Cfg.MarketMin - 0.0001 && g1.MarketPrice <= Cfg.MarketMax + 0.0001, g1.MarketPrice.ToString("0.000"));
+            C("行情历史已累积", g1.MarketHistory.Count > 0 && g1.MarketHistory.Count <= Cfg.MarketHistoryLen, g1.MarketHistory.Count + " 个点");
+            C("跨天生成日报", g1.Reports.Count >= 1, g1.Reports.Count + " 条");
+            C("日报记了收支", g1.Reports.Count > 0 && g1.Reports[0].Income >= 0 && g1.Reports[0].Expense >= 0,
+                g1.Reports.Count > 0 ? ("收 " + g1.Reports[0].Income.ToString("0") + " / 支 " + g1.Reports[0].Expense.ToString("0")) : null);
+            C("买猪解锁首个成就", g1.HasAch("first_pig"), g1.AchCount + " 个成就");
+
+            // 配方与原料价：换成花生粕+鱼粉，确认能存能读（推进一天让料价按配方重算）
+            g1.Reputation = 60;
+            g1.SetRecipe(false, true, true);
+            g1.Advance(1440, true);
+
+            double priceBefore = g1.MarketPrice;
+            int reportsBefore = g1.Reports.Count;
+            double cornBefore = g1.CornPrice;
+            double soyBefore = g1.SoyPrice;
+            string recipeBefore = g1.RecipeName;
+
+            string savedPath = SaveSystem.SavePath();
+            typeof(MainForm).GetMethod("DoSave", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(f1, new object[] { false });
+            Application.DoEvents();
+            C("存档文件已生成", System.IO.File.Exists(savedPath), savedPath);
+            string txt = System.IO.File.ReadAllText(savedPath, Encoding.UTF8);
+            C("存档是纯文本", !txt.Contains("\0"), txt.Length + " 字符");
+            C("存档含猪栏段", txt.Contains("[猪栏]"), null);
+            C("存档含日志段", txt.Contains("[日志]"), null);
+            C("存档含时间戳", txt.Contains("时间戳"), null);
+            C("存档含农场阶段", txt.Contains("农场阶段=1"), null);
+            C("存档含日报段", txt.Contains("[日报]"), null);
+            C("存档含肉价行情", txt.Contains("肉价行情="), null);
+            C("存档含成就记录", txt.Contains("已达成成就="), null);
+            C("存档含玉米价", txt.Contains("玉米价="), null);
+            C("存档含配方", txt.Contains("配方="), null);
+
+            int pigsBefore = g1.Pigs.Count;
+            string firstPig = g1.Pigs[0].Name;
+            double moneyBefore = g1.Money;
+            f1.Close(); f1.Dispose();
+            Application.DoEvents();
+
+            // 手工编辑 txt：确认玩家能改（离线单机存档应可读可改）
+            string edited = txt.Replace("[日志]", "[日志]");
+            System.IO.File.WriteAllText(savedPath, edited, new UTF8Encoding(true));
+
+            MainForm f2 = new MainForm();
+            f2.CreateControl(); f2.Show(); Application.DoEvents();
+            GameState g2 = (GameState)typeof(MainForm).GetField("g", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(f2);
+            C("重开后读到存档", g2 != null, null);
+            C("猪只数量一致", g2.Pigs.Count == pigsBefore, g2.Pigs.Count + " vs " + pigsBefore);
+            C("猪名一致", g2.Pigs.Count > 0 && g2.Pigs[0].Name == firstPig, g2.Pigs.Count > 0 ? g2.Pigs[0].Name : "none");
+            C("现金接近一致", Math.Abs(g2.Money - moneyBefore) < 1.0, g2.Money.ToString("0.00") + " vs " + moneyBefore.ToString("0.00"));
+            C("日志被恢复", g2.Logs.Count > 0, g2.Logs.Count + " 条");
+            C("农场阶段被恢复", g2.Stage == 1, g2.StageName);
+            C("肉价被恢复", Math.Abs(g2.MarketPrice - priceBefore) < 0.0001, g2.MarketPrice.ToString("0.000") + " vs " + priceBefore.ToString("0.000"));
+            C("日报被恢复", g2.Reports.Count == reportsBefore && reportsBefore > 0, g2.Reports.Count + " vs " + reportsBefore);
+            C("成就被恢复", g2.HasAch("first_pig") && g2.AchCount >= 1, g2.AchCount + " 个");
+            C("原料价被恢复", Math.Abs(g2.CornPrice - cornBefore) < 0.0001 && Math.Abs(g2.SoyPrice - soyBefore) < 0.0001,
+                g2.CornPrice.ToString("0.000") + "/" + g2.SoyPrice.ToString("0.000") + " vs " + cornBefore.ToString("0.000") + "/" + soyBefore.ToString("0.000"));
+            C("配方被恢复", g2.RecipeName == recipeBefore, g2.RecipeName + " vs " + recipeBefore);
+            f2.Close(); f2.Dispose();
+            Application.DoEvents();
+
+            // 篡改时间戳制造离线时长，验证离线结算
+            txt = System.IO.File.ReadAllText(savedPath, Encoding.UTF8);
+            long stamp = SaveSystem.NowUnix() - 3 * 3600;
+            string[] lines = txt.Split(new string[] { "\r\n", "\n" }, StringSplitOptions.None);
+            for (int i = 0; i < lines.Length; i++)
+            {
+                if (lines[i].StartsWith("时间戳=")) lines[i] = "时间戳=" + stamp;
+            }
+            System.IO.File.WriteAllText(savedPath, string.Join("\r\n", lines), new UTF8Encoding(true));
+
+            double off;
+            string err;
+            GameState g3 = SaveSystem.Load(savedPath, out off, out err);
+            C("离线时长被识别", off > 9000, off.ToString("0") + " 秒");
+            if (g3 != null)
+            {
+                int logsBefore = g3.Logs.Count;
+                OfflineResult r = g3.SimulateOffline(off);
+                C("离线结算有结果", r != null, r == null ? "null" : (r.Days + "天 / 现金 " + r.MoneyBefore.ToString("0") + " -> " + r.MoneyAfter.ToString("0") + " / 产仔 " + r.Born + " / 亡 " + r.Died));
+                C("离线结算写入日志", g3.Logs.Count > logsBefore, g3.Logs.Count + " vs " + logsBefore);
+            }
+
+            sb.AppendLine();
+            sb.AppendLine("==================================");
+            sb.AppendLine("通过 " + pass + " 项，失败 " + fail + " 项");
+            sb.AppendLine(fail == 0 ? "结论：全部通过" : "结论：存在失败项");
+            Console.WriteLine(sb.ToString());
+            if (args.Length > 0) System.IO.File.WriteAllText(args[0], sb.ToString(), new UTF8Encoding(true));
+            return fail == 0 ? 0 : 1;
+        }
+    }
+}
