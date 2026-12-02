@@ -18,3 +18,4 @@ build/PigTest/
 *.user
 Thumbs.db
 desktop.ini
+build/*.zip
