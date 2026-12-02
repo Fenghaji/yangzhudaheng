@@ -96,6 +96,16 @@ namespace PigTycoon
             FlushLog();
         }
 
+        private void OpenOffers()
+        {
+            using (OfferDialog d = new OfferDialog(g, After()))
+            {
+                d.ShowDialog(this);
+            }
+            RefreshAll();
+            FlushLog();
+        }
+
         private void ShowHelp()
         {
             using (HelpDialog d = new HelpDialog(g, After()))

@@ -64,6 +64,19 @@ namespace PigTycoon
         public int EventKind;
         public int EventDaysLeft;
 
+        // ---- 收猪报价与采购单：上门的生意，过期就没了 ----
+        public List<Offer> Offers;
+        public string PurchaseTypeId;   // 空 = 没有采购单
+        public int PurchaseDaysLeft;
+        public int PurchaseMaxDays;
+        // 暴雪封路：挡住了外面的买家，也挡住了饲料车
+        public int StormDaysLeft;
+        public int ContractDeals;
+        public int ContractBroken;
+        public List<string> OfferHistory;
+
+        public double OfferDrift;
+
         public int TotalSold;
         public double TotalEarned;
         public double TotalFeedUsed;
@@ -129,6 +142,15 @@ namespace PigTycoon
             EventName = "";
             EventKind = 0;
             EventDaysLeft = 0;
+            Offers = new List<Offer>();
+            PurchaseTypeId = "";
+            PurchaseDaysLeft = 0;
+            PurchaseMaxDays = 0;
+            StormDaysLeft = 0;
+            ContractDeals = 0;
+            ContractBroken = 0;
+            OfferHistory = new List<string>();
+            OfferDrift = 1.0;
             MarketPrice = 1.0;
             MarketHistory = new List<double>();
             CyclePhase = 0.30;
@@ -350,6 +372,200 @@ namespace PigTycoon
             return p.MarketValue(Reputation, MeatMul * MarketPrice) * StageSellMul * OverweightMul(p.Weight, p.Info.TargetWeight);
         }
 
+        // 上门报价的每公斤价：品种基价 × 声誉 × 猪周期行情 × 报价倍率 × 当日浮动。不乘性格/健康，
+        // 因为每一头还要按体重、健康、生病各自压一次价
+        public double OfferRate(Offer o)
+        {
+            double mul = o.Contract ? 1.0 : (o.Mul * OfferDrift);
+            return Cfg.PricePerKgBase * (1.0 + Reputation * 0.005) * MarketPrice * mul;
+        }
+
+        // 这头猪在这份报价下值多少钱
+        public double OfferValue(Offer o, Pig p)
+        {
+            if (o == null || p == null) return 0;
+            double kg = OfferRate(o);
+            // 合同价是签单那天定死的，行情怎么跌都按这个数收
+            if (o.Contract && o.TargetPrice > 0) kg = o.TargetPrice;
+            double rate = p.Weight / p.Info.TargetWeight;
+            return Math.Max(0, p.Weight * kg * Cfg.WeightMul(rate, p.Health, p.Sick));
+        }
+
+        public List<Pig> OfferPigs(Offer o)
+        {
+            List<Pig> list = new List<Pig>();
+            for (int i = 0; i < Pigs.Count; i++)
+            {
+                if (o.Accepts(Pigs[i])) list.Add(Pigs[i]);
+            }
+            return list;
+        }
+
+        public int OfferMinimum(Offer o)
+        {
+            if (o == null || o.Info == null) return 1;
+            return o.Info.MinCount;
+        }
+
+        // 合同价：签单那天按当天行情定死，之后压栏多久都不跟着跌
+        public double ContractPrice(Offer o)
+        {
+            if (o == null || !o.Contract || o.TargetPrice > 0) return o == null ? 0 : o.TargetPrice;
+            return Cfg.PricePerKgBase * (1.0 + Reputation * 0.005) * MarketPrice * (o.Mul * OfferDrift);
+        }
+
+        // ---- 和上门的买家成交 ----
+        // 合同格式：企业只拉「已经签了合同的那几头」，所以先签后拉；其余报价是当场一手交钱一手交货
+        // 合同单挑猪：默认挑合同里已经锁住的；还没签就挑长得最壮的
+        public List<Pig> OfferPicks(Offer o)
+        {
+            List<Pig> list = new List<Pig>();
+            if (o == null) return list;
+            if (o.Contract)
+            {
+                for (int i = 0; i < Pigs.Count; i++) if (Pigs[i].Reserved) list.Add(Pigs[i]);
+                if (list.Count > 0) return list;
+            }
+            List<Pig> pool = OfferPigs(o);
+            pool.Sort(delegate(Pig a, Pig b) { return b.Weight.CompareTo(a.Weight); });
+            int take = OfferMinimum(o);
+            for (int i = 0; i < pool.Count && i < take; i++) list.Add(pool[i]);
+            return list;
+        }
+
+        public bool NeedsContractSigning(Offer o)
+        {
+            if (o == null || !o.Contract) return false;
+            for (int i = 0; i < Pigs.Count; i++)
+            {
+                if (Pigs[i].Reserved) return false;
+            }
+            return true;
+        }
+
+        public string SignContract(Offer o, List<Pig> pigs)
+        {
+            if (o == null || !o.Contract) return "这不是合同单";
+            if (pigs == null || pigs.Count == 0) return "至少要挑一头猪";
+            if (pigs.Count < OfferMinimum(o)) return o.BuyerName + " 至少要 " + OfferMinimum(o) + " 头才肯签";
+            for (int i = 0; i < pigs.Count; i++)
+            {
+                if (!o.Accepts(pigs[i])) return "「" + pigs[i].Name + "」不符合这笔合同的要求";
+                if (pigs[i].Reserved) return "「" + pigs[i].Name + "」已经压在别的合同里了";
+            }
+            for (int i = 0; i < pigs.Count; i++) pigs[i].Reserved = true;
+            AddLog("【合同】和 " + o.BuyerName + " 签下 " + pigs.Count + " 头，保底每公斤 "
+                + Cfg.Money2(ContractPrice(o)) + "，压在栏里等企业来拉");
+            return null;
+        }
+
+        // 交货：只收已经锁进合同、又长到均重的猪。压栏天数不到只是扣点钱，不是不收
+        public string DeliverContract(Offer o)
+        {
+            if (o == null || !o.Contract) return "这不是合同单";
+            List<Pig> ready = new List<Pig>();
+            for (int i = 0; i < Pigs.Count; i++)
+            {
+                if (Pigs[i].Reserved && Pigs[i].Weight >= Pigs[i].Info.TargetWeight * 0.85) ready.Add(Pigs[i]);
+            }
+            if (ready.Count == 0) return "还没有压在合同里、且长到 " + (85).ToString() + "% 均重的猪";
+            double total = 0;
+            for (int i = 0; i < ready.Count; i++)
+            {
+                double v = OfferValue(o, ready[i]);
+                total += v;
+                Earn(v);
+                TotalSold++;
+                TotalEarned += v;
+                daySold++;
+                Pigs.Remove(ready[i]);
+            }
+            ContractDeals++;
+            Reputation += o.RepPerPig * ready.Count;
+            AddLog("【合同】" + o.BuyerName + " 来拉猪，交 " + ready.Count + " 头，收 " + Cfg.Money(total));
+            Offers.Remove(o);
+            CheckAchievements();
+            return null;
+        }
+
+        public string AcceptOffer(Offer o)
+        {
+            if (o == null) return "这笔报价已经过期了";
+            if (StormDaysLeft > 0) return "暴雪封路，车进不来";
+            if (o.Contract) return DeliverContract(o);
+            List<Pig> pool = OfferPigs(o);
+            if (pool.Count == 0) return "栏里没有 " + o.BuyerName + " 看得上的猪";
+            int need = OfferMinimum(o);
+            if (pool.Count < need) return o.BuyerName + " 至少要 " + need + " 头才来，栏里只够 " + pool.Count + " 头";
+            // 整批出栏的买家：凑够一批就一次拉走，不会给你挑三拣四的余地
+            double total = 0;
+            for (int i = 0; i < pool.Count; i++)
+            {
+                double v = OfferValue(o, pool[i]);
+                total += v;
+                Earn(v);
+                TotalSold++;
+                TotalEarned += v;
+                daySold++;
+                Pigs.Remove(pool[i]);
+            }
+            Reputation += o.RepPerPig * pool.Count;
+            AddLog("【收猪】" + o.BuyerName + " 拉走 " + pool.Count + " 头" + o.KindName + "，收入 " + Cfg.Money(total));
+            Offers.Remove(o);
+            OfferDrift = 1.0;
+            CheckAchievements();
+            return null;
+        }
+
+        public string DeclineOffer(Offer o)
+        {
+            if (o == null) return "这笔报价已经过期了";
+            Offers.Remove(o);
+            AddLog("【收猪】婉拒了 " + o.BuyerName + "，再等等看行情");
+            return null;
+        }
+
+        // ---- 采购单：别人上门买小猪 / 种公猪 / 后备母猪 ----
+        public PurchaseType CurrentPurchaseType
+        {
+            get
+            {
+                if (string.IsNullOrEmpty(PurchaseTypeId)) return null;
+                if (PurchaseDaysLeft <= 0) return null;
+                return Cfg.GetPurchaseType(PurchaseTypeId);
+            }
+        }
+
+        public List<Pig> PurchasePigs()
+        {
+            List<Pig> list = new List<Pig>();
+            PurchaseType t = CurrentPurchaseType;
+            if (t == null) return list;
+            for (int i = 0; i < Pigs.Count; i++)
+            {
+                if (t.Accepts(Pigs[i])) list.Add(Pigs[i]);
+            }
+            return list;
+        }
+
+        public string SellToPurchase(Pig p)
+        {
+            PurchaseType t = CurrentPurchaseType;
+            if (t == null) return "没有正在等货的采购单";
+            if (!t.Accepts(p)) return "「" + p.Name + "」人家看不上";
+            double v = t.Value(p);
+            Earn(v);
+            Pigs.Remove(p);
+            TotalSold++;
+            TotalEarned += v;
+            daySold++;
+            Reputation += 0.5;
+            AddLog("【求购】" + t.Buyer + " 挑走「" + p.Name + "」，收 " + Cfg.Money(v));
+            PurchaseDaysLeft = 0;
+            PurchaseTypeId = "";
+            CheckAchievements();
+            return null;
+        }
         // 超过 130 公斤还在压栏，猪长得慢、屠宰场还不爱收，卖价打折
         public static double OverweightMul(double weight, double target)
         {
@@ -895,6 +1111,114 @@ namespace PigTycoon
             return pool[Rnd.Next(pool.Count)];
         }
 
+        // 每天推一次报价：日子往后走，价格往下掉；暴雪封路时一辆车都不会来
+        private void WalkOffers()
+        {
+            if (Offers == null) Offers = new List<Offer>();
+            if (OfferHistory == null) OfferHistory = new List<string>();
+            // 行情每天小幅摆动：早卖不一定赚，但拖着不卖就是在赌
+            OfferDrift = 1.0 + (Rnd.NextDouble() - 0.5) * Cfg.MagSwing * 2.0;
+
+            for (int i = Offers.Count - 1; i >= 0; i--)
+            {
+                Offer o = Offers[i];
+                o.DaysLeft--;
+                if (o.DaysLeft <= 0)
+                {
+                    if (o.Contract)
+                    {
+                        // 合同到期没交货：猪白压了，声誉也跟着掉
+                        int stuck = 0;
+                        for (int j = 0; j < Pigs.Count; j++) { if (Pigs[j].Reserved) { Pigs[j].Reserved = false; stuck++; } }
+                        ContractBroken++;
+                        Reputation -= Cfg.ContractKillRep;
+                        if (Reputation < 0) Reputation = 0;
+                        AddLog("【合同】" + o.BuyerName + " 到期没等到货，合同黄了，声誉 -" + Cfg.ContractKillRep.ToString("0") + "，栏里 " + stuck + " 头解锁");
+                    }
+                    else
+                    {
+                        AddLog("【收猪】" + o.BuyerName + " 等不到猪，走了");
+                    }
+                    Offers.RemoveAt(i);
+                    continue;
+                }
+                // 剩最后一天，人会往下砸价
+                if (o.DaysLeft == 1) OfferDrift *= (1.0 - Cfg.MagDip);
+            }
+
+            if (StormDaysLeft > 0) return;
+            if (Offers.Count >= Cfg.MaxOffers) return;
+            if (Rnd.NextDouble() > Cfg.OfferChance) return;
+            AddOffer();
+        }
+
+        // 按权重抽一个上门买家，声不够的先不露面
+        public Offer AddOffer()
+        {
+            if (Offers == null) Offers = new List<Offer>();
+            double total = 0;
+            for (int i = 0; i < Cfg.OfferTypes.Length; i++)
+            {
+                if (Reputation >= Cfg.OfferTypes[i].Rep) total += Cfg.OfferTypes[i].Weight;
+            }
+            if (total <= 0) return null;
+
+            double roll = Rnd.NextDouble() * total;
+            OfferType pick = null;
+            for (int i = 0; i < Cfg.OfferTypes.Length; i++)
+            {
+                OfferType t = Cfg.OfferTypes[i];
+                if (Reputation < t.Rep) continue;
+                roll -= t.Weight;
+                if (roll <= 0) { pick = t; break; }
+            }
+            if (pick == null) pick = Cfg.OfferTypes[0];
+
+            Offer o = new Offer(pick);
+            o.MaxDays = pick.MinDays + Rnd.Next(pick.MaxDays - pick.MinDays + 1);
+            o.DaysLeft = o.MaxDays;
+            o.MinCount = pick.MinCount;
+            // 合同保底价：签单当天按行情定死，之后行情跌了也照这个价收
+            if (pick.Contract) o.TargetPrice = Cfg.PricePerKgBase * (1.0 + Reputation * 0.005) * MarketPrice * pick.Mul;
+
+            Offers.Add(o);
+            AddLog("【收猪】" + o.BuyerName + " 上门收" + o.KindName + "，每公斤 " + Cfg.Money2(OfferRate(o)) + "，留 " + o.DaysLeft + " 天");
+            return o;
+        }
+
+        // 采购单：别人上门买小猪、种公猪、后备母猪
+        private void WalkPurchase()
+        {
+            if (PurchaseDaysLeft > 0)
+            {
+                PurchaseDaysLeft--;
+                if (PurchaseDaysLeft <= 0)
+                {
+                    AddLog("【求购】没人来拉货，这张采购单作废了");
+                    PurchaseTypeId = "";
+                }
+                return;
+            }
+            if (StormDaysLeft > 0) return;
+            if (Rnd.Next(100) >= Cfg.PurchaseChance) return;
+
+            PurchaseType[] all = Cfg.PurchaseTypes;
+            for (int i = 0; i < all.Length; i++)
+            {
+                PurchaseType t = all[i];
+                if (Reputation < t.RepNeed) continue;
+                int n = 0;
+                for (int j = 0; j < Pigs.Count; j++) { if (t.Accepts(Pigs[j])) n++; }
+                if (n <= 0) continue;
+                if (Rnd.NextDouble() > 0.5) continue;
+                PurchaseTypeId = t.Id;
+                PurchaseMaxDays = Cfg.PurchaseKeep;
+                PurchaseDaysLeft = PurchaseMaxDays;
+                AddLog("【求购】" + t.Buyer + "，想买 " + t.Name + "，留下采购单 " + PurchaseMaxDays + " 天");
+                return;
+            }
+        }
+
         private void NewDay()
         {
             double upkeep = (2.0 + Cfg.UpkeepPerPig * Pigs.Count) * StageUpkeepMul;
@@ -904,8 +1228,19 @@ namespace PigTycoon
             if (dayProfit > BestDayProfit) BestDayProfit = dayProfit;
             CloseDayReport();
 
+            // 暴雪封路的日子里，外面的车进不来，自家料车也出不去，猪圈跟着脏
+            if (StormDaysLeft > 0)
+            {
+                StormDaysLeft--;
+                Cleanliness -= 3.0;
+                if (Cleanliness < 0) Cleanliness = 0;
+                if (StormDaysLeft <= 0) AddLog("【天气】雪停了，路通了，收猪的车和料车都能进村了");
+            }
+
             WalkMarket();
             WalkFeed();
+            WalkOffers();
+            WalkPurchase();
 
             if (OutbreakDaysLeft > 0)
             {
@@ -1207,6 +1542,56 @@ namespace PigTycoon
                 {
                     AddLog("【评比】镇里来检查，说咱场子还差点意思（声誉需 25）");
                 }
+            }
+            else if (roll < 80)
+            {
+                // 暴雪封路：车进不来也出不去，这几天没人上门收猪，只能靠自家料仓顶着
+                EventKind = 0;
+                EventDaysLeft = 0;
+                EventName = "";
+                StormDaysLeft = 2 + Rnd.Next(3);
+                Offers.Clear();
+                AddLog("【天气】暴雪封路，收猪的车一辆也进不来，预计封 " + StormDaysLeft + " 天");
+            }
+            else if (roll < 87)
+            {
+                // 节日需求高峰：春节、中秋前后都是这个行情，撑不了几天但价确实好
+                EventKind = 1;
+                MeatMul = 1.30 + Rnd.NextDouble() * 0.25;
+                EventDaysLeft = 1 + Rnd.Next(3);
+                EventName = "节日需求高峰 ×" + MeatMul.ToString("0.00");
+                AddLog("【行情】赶上节日备货，屠宰场抢猪，收购价一天一个价");
+            }
+            else if (roll < 92)
+            {
+                // 猪价暴跌：产区集中出栏、或是外省抛售，跌得快也恢复得慢
+                EventKind = 2;
+                EventDaysLeft = 2 + Rnd.Next(3);
+                double cut = Cfg.CovidCut + Rnd.NextDouble() * 0.10;
+                MarketPrice = Clamp(MarketPrice * (1.0 - cut), Cfg.MarketMin, Cfg.MarketMax);
+                MeatMul = 1.0;
+                EventName = "猪价暴跌 ×" + MarketPrice.ToString("0.00");
+                AddLog("【行情】产区集中出栏，猪价砸下来了，这几天卖一头亏一头");
+            }
+            else
+            {
+                // 突发疫病：来势比邻村那波更猛，健康底子差的猪先倒
+                EventKind = 0;
+                EventDaysLeft = 0;
+                EventName = "";
+                int hit2 = 0;
+                for (int i = 0; i < Pigs.Count; i++)
+                {
+                    double pr = 0.30 + (100.0 - Pigs[i].Health) / 400.0;
+                    if (!Pigs[i].Sick && Pigs[i].VaxDaysLeft <= 0 && Rnd.NextDouble() < pr)
+                    {
+                        Pigs[i].Sick = true;
+                        hit2++;
+                        TotalSickEver++;
+                    }
+                }
+                OutbreakDaysLeft = 3 + Rnd.Next(3);
+                AddLog("【疫情】突发疫病，本场 " + hit2 + " 头猪倒下，打过疫苗的躲过一劫");
             }
         }
 

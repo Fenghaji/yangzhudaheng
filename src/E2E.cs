@@ -80,11 +80,27 @@ namespace PigTycoon
             g1.SetRecipe(false, true, true);
             g1.Advance(1440, true);
 
+            // 收猪报价与采购单：造一份报价、签一张合同、留一张采购单，确认都能存能读
+            g1.Offers.Clear();
+            Offer job = new Offer(Cfg.GetOfferType("jobber"));
+            job.DaysLeft = 2; job.MaxDays = 3; job.MinCount = 1;
+            g1.Offers.Add(job);
+            Offer con = new Offer(Cfg.GetOfferType("contract"));
+            con.DaysLeft = 4; con.MaxDays = 5; con.MinCount = 1; con.TargetPrice = 21.5;
+            g1.Offers.Add(con);
+            g1.PurchaseTypeId = "sow";
+            g1.PurchaseDaysLeft = 4;
+            g1.PurchaseMaxDays = 10;
+            g1.StormDaysLeft = 2;
+
             double priceBefore = g1.MarketPrice;
             int reportsBefore = g1.Reports.Count;
             double cornBefore = g1.CornPrice;
             double soyBefore = g1.SoyPrice;
             string recipeBefore = g1.RecipeName;
+            int offersBefore = g1.Offers.Count;
+            double floorBefore = con.TargetPrice;
+            string purchaseBefore = g1.PurchaseTypeId;
 
             string savedPath = SaveSystem.SavePath();
             typeof(MainForm).GetMethod("DoSave", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(f1, new object[] { false });
@@ -101,6 +117,9 @@ namespace PigTycoon
             C("存档含成就记录", txt.Contains("已达成成就="), null);
             C("存档含玉米价", txt.Contains("玉米价="), null);
             C("存档含配方", txt.Contains("配方="), null);
+            C("存档含收猪报价段", txt.Contains("[报价]"), null);
+            C("存档含封路剩余", txt.Contains("封路剩余="), null);
+            C("存档含采购单", txt.Contains("采购类型="), null);
 
             int pigsBefore = g1.Pigs.Count;
             string firstPig = g1.Pigs[0].Name;
@@ -127,6 +146,11 @@ namespace PigTycoon
             C("原料价被恢复", Math.Abs(g2.CornPrice - cornBefore) < 0.0001 && Math.Abs(g2.SoyPrice - soyBefore) < 0.0001,
                 g2.CornPrice.ToString("0.000") + "/" + g2.SoyPrice.ToString("0.000") + " vs " + cornBefore.ToString("0.000") + "/" + soyBefore.ToString("0.000"));
             C("配方被恢复", g2.RecipeName == recipeBefore, g2.RecipeName + " vs " + recipeBefore);
+            C("收猪报价被恢复", g2.Offers.Count == offersBefore, g2.Offers.Count + " vs " + offersBefore);
+            C("合同保底价被恢复", g2.Offers.Count >= 2 && Math.Abs(g2.Offers[1].TargetPrice - floorBefore) < 0.0001,
+                g2.Offers.Count >= 2 ? g2.Offers[1].TargetPrice.ToString("0.00") : "null");
+            C("采购单被恢复", g2.PurchaseTypeId == purchaseBefore && g2.CurrentPurchaseType != null, g2.PurchaseTypeId);
+            C("封路天数被恢复", g2.StormDaysLeft == 2, g2.StormDaysLeft + " 天");
             f2.Close(); f2.Dispose();
             Application.DoEvents();
 

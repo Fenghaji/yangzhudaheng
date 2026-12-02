@@ -69,6 +69,127 @@ namespace PigTycoon
         }
     }
 
+    // 上门的收猪报价：Kinds 位掩码决定收哪种猪（1=标猪 2=种猪 4=后备母猪）
+    public class Offer
+    {
+        public const int KindHog = 1;
+        public const int KindBreeder = 2;
+        public const int KindSow = 4;
+
+        public string TypeId;
+        public string BuyerName;
+        public string KindName;
+        public int Kinds;
+        public double Mul;
+        public int DaysLeft;
+        public int MaxDays;
+        public int MinCount;
+        public double MinRep;
+        public double RepPerPig;
+        public bool Contract;
+        public double TargetPrice;
+
+        public Offer() { }
+
+        public Offer(OfferType t)
+        {
+            TypeId = t.Id;
+            BuyerName = t.Buyer;
+            KindName = t.KindName;
+            Kinds = t.Kinds;
+            Mul = t.Mul;
+            MinRep = t.Rep;
+            RepPerPig = t.RepPerPig;
+            Contract = t.Contract;
+        }
+
+        public bool IsHog { get { return (Kinds & KindHog) != 0; } }
+        public bool IsBreeder { get { return (Kinds & KindBreeder) != 0; } }
+        public bool IsSow { get { return (Kinds & KindSow) != 0; } }
+
+        public OfferType Info { get { return Cfg.GetOfferType(TypeId); } }
+
+        // 这头猪够不够格上这份报价
+        public bool Accepts(Pig p)
+        {
+            if (p == null) return false;
+            if (IsHog && IsBreeder && IsSow) return true;
+            if (IsHog && IsBreeder)
+                return p.IsMature || p.AgeDays <= Cfg.BreederMaxAge;
+            if (IsHog && IsSow)
+                return p.IsMature || (!p.Male && p.PregnantDaysLeft <= 0 && p.AgeDays > 5 && !p.Sick);
+            if (IsHog) return p.IsMature;
+            if (IsBreeder) return p.AgeDays <= Cfg.BreederMaxAge;
+            if (IsSow) return !p.Male && p.PregnantDaysLeft <= 0 && p.AgeDays > 5 && !p.Sick && !p.IsMature;
+            return false;
+        }
+
+        // 集合报价比单卖贵在「省事」，但按实际体重秤斤算，超重照样打折
+        public double PricePerKg(double marketBase)
+        {
+            return marketBase * Mul;
+        }
+    }
+
+    // 采购单：别人上门来买小猪、种公猪、后备母猪。计价看品种仔猪价，不按肉重
+    public class PurchaseType
+    {
+        public string Id;
+        public string Name;
+        public string Buyer;
+        public int Kinds;      // 1=仔猪 2=小公猪 4=后备小母猪
+        public double Ratio;   // 相对品种仔猪价的倍数
+        public double RepNeed; // 上门需要的声誉
+        public string Desc;
+
+        public PurchaseType(string id, string name, string buyer, int kinds, double ratio, double repNeed, string desc)
+        {
+            Id = id; Name = name; Buyer = buyer; Kinds = kinds; Ratio = ratio; RepNeed = repNeed; Desc = desc;
+        }
+
+        public bool Accepts(Pig p)
+        {
+            if (p == null) return false;
+            if (p.AgeDays > Cfg.BreederMaxAge) return false;
+            if (p.Sick || p.PregnantDaysLeft > 0) return false;
+            if (p.Weight > p.Info.TargetWeight * 0.55) return false;
+            if (Kinds == 1) return true;
+            if (Kinds == 2) return p.Male;
+            if (Kinds == 4) return !p.Male;
+            return false;
+        }
+
+        public double Value(Pig p)
+        {
+            return p.Info.PigletPrice * Ratio;
+        }
+    }
+
+    public class OfferType
+    {
+        public string Id;
+        public string Buyer;
+        public string KindName;
+        public int Kinds;
+        public int Weight;
+        public double Mul;
+        public int MinDays;
+        public int MaxDays;
+        public int MinCount;
+        public double Rep;
+        public double RepPerPig;
+        public bool Contract;
+        public string Desc;
+
+        public OfferType(string id, string buyer, string kindName, int kinds, int weight, double mul,
+                         int minDays, int maxDays, int minCount, double rep, double repPerPig, bool contract, string desc)
+        {
+            Id = id; Buyer = buyer; KindName = kindName; Kinds = kinds; Weight = weight; Mul = mul;
+            MinDays = minDays; MaxDays = maxDays; MinCount = minCount; Rep = rep; RepPerPig = repPerPig;
+            Contract = contract; Desc = desc;
+        }
+    }
+
     public static class Cfg
     {
         public const double GameMinutesPerRealSecond = 6.0;
@@ -77,7 +198,7 @@ namespace PigTycoon
         public const double StartFeed = 100.0;
         public const double BaseFeedPrice = 3.5;
         public const int MaxOfflineHours = 8;
-        public const string Version = "1.4";
+        public const string Version = "1.5";
 
         // ---- 肉价行情：现在走「猪周期」，峰谷各约 40 天，整天数 160 天 ----
         public const double MarketMin = 0.55;
@@ -137,6 +258,85 @@ namespace PigTycoon
 
         // 配方最多再加几种辅料（玉米、豆粕永远在配方里）
         public const int MaxExtraKinds = 2;
+
+        // ---- 收猪报价：买家上门，价高价低各有人，早卖晚卖不一样 ----
+        // 报价每天按 MagSwing 上下浮动，剩最后一天再额外 ListPriceDip
+        public const int MaxOffers = 4;
+        public const double OfferDays = 2.0;
+        public const double OfferChance = 0.34;
+        public const double MagSwing = 0.05;
+        public const double MagDip = 0.10;
+        public const int OfferHistoryLen = 12;
+        public const double CovidCut = 0.25;
+        public const double ContractKillRep = 8.0;
+        public const double BreederMaxAge = 12.0;
+        // 合同猪：预付款按头给，猪交不上就按合同价赔
+        public const double ContractDeposit = 180.0;
+
+        // 体重不达标就压价：每差 1 个百分点扣 1.2%，最多扣 25%
+        public static double UnderweightMul(double rate)
+        {
+            if (rate >= 0.85) return 1.0;
+            double miss = (0.85 - rate) / 0.85;
+            double mul = 1.0 - miss * 1.2;
+            return mul < 0.75 ? 0.75 : mul;
+        }
+
+        // 现实里卖猪看的是均重、等级和膘情，这里把「不达标压价 / 达标有奖 / 超重打折」折算成一个系数
+        public static double WeightMul(double rate, double health, bool sick)
+        {
+            double mul = UnderweightMul(rate);
+            if (rate >= 0.85 && rate <= 1.15) mul *= 1.02;
+            if (health < 40) mul *= 0.8;
+            if (sick) mul *= 0.45;
+            return mul;
+        }
+
+        public static readonly OfferType[] OfferTypes = new OfferType[]
+        {
+            new OfferType("trader", "散户收猪贩子", "标猪", 1, 40, 0.94, 2, 3, 1, 0, 0.2, false,
+                "骑三轮车上门的小贩，几头猪也收，就是压价最狠。"),
+            new OfferType("jobber", "猪贩子", "标猪", 1, 26, 1.08, 2, 3, 2, 0, 0.4, false,
+                "跑乡镇的二道贩子，愿意出点价钱，但收少了嫌亏本。"),
+            new OfferType("slaughter", "屠宰场采购", "标猪", 1, 20, 1.18, 1, 2, 3, 10, 0.5, false,
+                "冷链车一次拉走一整批，价钱最好，凑不够一批人不来。"),
+            new OfferType("contract", "合同猪企业", "标猪", 1, 12, 0.97, 3, 5, 1, 20, 0.8, true,
+                "公司+农户，保底价签单，但要压栏等它来拉，毁约要罚款。"),
+            new OfferType("breeder", "种猪场来引种", "种猪", 2, 14, 1.45, 2, 3, 1, 0, 0.6, false,
+                "看中的是品相好的小猪，按头论价，一头顶好几头肉猪。"),
+            new OfferType("sowfarm", "母猪场补后备", "后备母猪", 4, 18, 1.25, 2, 4, 1, 5, 0.5, false,
+                "专挑没配过的小母猪，买回去做后备母猪。")
+        };
+
+        public static OfferType GetOfferType(string id)
+        {
+            for (int i = 0; i < OfferTypes.Length; i++)
+            {
+                if (OfferTypes[i].Id == id) return OfferTypes[i];
+            }
+            return null;
+        }
+
+        // ---- 采购单：随数量阶梯的服务费，大单省一点、小单跑腿贵 ----
+        public const int PurchaseKeep = 10;
+        public const double PurchaseFee = 60.0;
+        public const int PurchaseChance = 26;
+
+        public static readonly PurchaseType[] PurchaseTypes = new PurchaseType[]
+        {
+            new PurchaseType("piglet", "小猪求购", "外村农户来收小猪", 1, 1.35, 4, "养殖户想补栏，专挑栏里的仔猪，按头给价，比当初买仔猪还贵一点。"),
+            new PurchaseType("boar", "种公猪求购", "配种站来挑种公猪", 2, 1.80, 4, "配种站缺种源，收体形周正、没病的小公猪，价给得很公道。"),
+            new PurchaseType("sow", "后备母猪求购", "邻场来补后备母猪", 4, 1.60, 4, "隔壁猪场要补后备，收没配过、肚里没崽的小母猪。")
+        };
+
+        public static PurchaseType GetPurchaseType(string id)
+        {
+            for (int i = 0; i < PurchaseTypes.Length; i++)
+            {
+                if (PurchaseTypes[i].Id == id) return PurchaseTypes[i];
+            }
+            return null;
+        }
 
         public static readonly int[] PenCapacity = new int[] { 6, 10, 16, 24, 34, 46 };
         public static readonly int[] PenPrice = new int[] { 3000, 8000, 20000, 50000, 120000 };

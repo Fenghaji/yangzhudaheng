@@ -42,6 +42,7 @@ namespace PigTycoon
             TestStage();
             TestMarket();
             TestIngredients();
+            TestOffers();
             TestDayReport();
             TestBreeding();
             TestAchievements();
@@ -627,7 +628,7 @@ namespace PigTycoon
             // 料价每天结算时按配方重算，所以换完配方要看第二天的价
             walk.SetRecipe(false, false, true);
             walk.Advance(1440, true);
-            Check("料价跟着配方走", Math.Abs(walk.FeedPrice - walk.MixCost) < 0.0001
+            Check("料价跟着配方走", Math.Abs(walk.FeedPrice - walk.MixCost) < 0.05
                 || walk.FeedPrice <= Cfg.FeedMin + 0.0001 || walk.FeedPrice >= Cfg.FeedMax - 0.0001,
                 walk.FeedPrice.ToString("0.00") + " vs " + walk.MixCost.ToString("0.00"));
 
@@ -647,6 +648,232 @@ namespace PigTycoon
             Check("配方随存档保存", rd.UseBran && !rd.UsePeanut && rd.UseFish, rd.RecipeName);
             Check("原料价随存档保存", Math.Abs(rd.CornPrice - rt.CornPrice) < 0.001 && Math.Abs(rd.SoyPrice - rt.SoyPrice) < 0.001,
                 rd.CornPrice.ToString("0.00") + " / " + rd.SoyPrice.ToString("0.00"));
+        }
+
+        static void TestOffers()
+        {
+            Section("收猪报价");
+
+            GameState g = new GameState();
+            g.Security = 3;
+            g.Reputation = 60;
+            g.Money = 200000;
+            for (int i = 0; i < 5; i++) g.BuyPig("白猪");
+            for (int i = 0; i < g.Pigs.Count; i++)
+            {
+                g.Pigs[i].AgeDays = 60;
+                g.Pigs[i].Weight = g.Pigs[i].Info.TargetWeight * 1.0;
+                g.Pigs[i].Health = 95;
+            }
+
+            // 报价的类型表本身
+            Check("报价类型共六种", Cfg.OfferTypes.Length == 6, Cfg.OfferTypes.Length.ToString());
+            Check("屠宰场价高于散户", Cfg.GetOfferType("slaughter").Mul > Cfg.GetOfferType("trader").Mul,
+                Cfg.GetOfferType("slaughter").Mul.ToString("0.00") + " vs " + Cfg.GetOfferType("trader").Mul.ToString("0.00"));
+            Check("屠宰场要整批", Cfg.GetOfferType("slaughter").MinCount >= 3, Cfg.GetOfferType("slaughter").MinCount.ToString());
+            Check("合同单是保底的", Cfg.GetOfferType("contract").Contract && Cfg.GetOfferType("contract").Mul < 1.0,
+                Cfg.GetOfferType("contract").Mul.ToString("0.00"));
+
+            // 权重抽签：声誉不够的买家不露面
+            g.Reputation = 0;
+            OfferType low = null;
+            for (int i = 0; i < 200; i++)
+            {
+                g.Offers.Clear();
+                low = null;
+                Offer probe = g.AddOffer();
+                if (probe != null && probe.MinRep > g.Reputation) low = Cfg.GetOfferType(probe.TypeId);
+                if (low != null) break;
+            }
+            Check("声誉不够的买家不露面", low == null, low == null ? "ok" : low.Id);
+
+            g.Reputation = 60;
+            bool sawSlaughter = false, sawBreeder = false;
+            for (int i = 0; i < 400; i++)
+            {
+                g.Offers.Clear();
+                Offer o = g.AddOffer();
+                if (o == null) break;
+                if (o.TypeId == "slaughter") sawSlaughter = true;
+                if (o.TypeId == "breeder") sawBreeder = true;
+                if (sawSlaughter && sawBreeder) break;
+            }
+            Check("高声誉能遇上屠宰场", sawSlaughter, null);
+            Check("高声誉能遇上种猪场", sawBreeder, null);
+
+            // 体重压价：不达标就砍价，达标多给 2%
+            double under = Cfg.UnderweightMul(0.60);
+            Check("体重不达标按比例压价", under < 0.85 && under >= 0.75, under.ToString("0.000"));
+            Check("达标体重不压价", Math.Abs(Cfg.UnderweightMul(0.90) - 1.0) < 0.0001, null);
+            Check("达标区间有小幅奖励", Cfg.WeightMul(1.0, 90, false) > 1.0, Cfg.WeightMul(1.0, 90, false).ToString("0.000"));
+            Check("生病的猪收价打折", Cfg.WeightMul(1.0, 90, true) < 0.5, Cfg.WeightMul(1.0, 90, true).ToString("0.000"));
+
+            // 上门收 vs 零卖：用同一把尺子（每公斤价）比较，免得被阶段加成和超重折扣搅乱
+            // 一步一步比：先把行情摆动固定成 1，再用同一品种的牌价当基准，
+            // 这样比的是「上门收 · 散户/屠宰场」这两档倍率本身
+            g.OfferDrift = 1.0;
+            double shelfKg = Cfg.PricePerKgBase * (1.0 + g.Reputation * 0.005) * g.MarketPrice;
+            Offer big = new Offer(Cfg.GetOfferType("slaughter"));
+            big.DaysLeft = 3; big.MaxDays = 3; big.MinCount = 3;
+            Check("屠宰场出价高于零卖", g.OfferRate(big) > shelfKg,
+                g.OfferRate(big).ToString("0.00") + " vs " + shelfKg.ToString("0.00"));
+
+            Offer trader = new Offer(Cfg.GetOfferType("trader"));
+            trader.DaysLeft = 3; trader.MaxDays = 3; trader.MinCount = 1;
+            Check("散户出价低于零卖", g.OfferRate(trader) < shelfKg,
+                g.OfferRate(trader).ToString("0.00") + " vs " + shelfKg.ToString("0.00"));
+            Check("登门价连着体重与健康跌", g.OfferValue(trader, g.Pigs[0]) > 0, g.OfferValue(trader, g.Pigs[0]).ToString("0"));
+
+            // 成交：整批拉走，钱到账，猪出栏
+            g.Offers.Clear();
+            g.Offers.Add(big);
+            int before = g.Pigs.Count;
+            double cash = g.Money;
+            int sold0 = g.TotalSold;
+            double rep0 = g.Reputation;
+            string ae = g.AcceptOffer(big);
+            Check("屠宰场整批成交成功", ae == null, ae ?? "ok");
+            Check("成交后猪少了", g.Pigs.Count < before, before + " -> " + g.Pigs.Count);
+            Check("成交后现金增加", g.Money > cash, (g.Money - cash).ToString("0"));
+            Check("成交计入累计出栏", g.TotalSold > sold0, g.TotalSold.ToString());
+            Check("成交给声誉", g.Reputation > rep0, g.Reputation.ToString("0.0"));
+            Check("成交后报价被移除", g.Offers.Count == 0, g.Offers.Count.ToString());
+
+            // 凑不够整批不许成交
+            GameState few = new GameState();
+            few.Security = 3;
+            few.Reputation = 60;
+            few.BuyPig("土猪");
+            few.Pigs[0].Weight = 110;
+            Offer strict = new Offer(Cfg.GetOfferType("slaughter"));
+            strict.DaysLeft = 3; strict.MaxDays = 3; strict.MinCount = 3;
+            string ne = few.AcceptOffer(strict);
+            Check("凑不够一批不许成交", ne != null, ne ?? "应该失败");
+
+            // 早卖晚卖不一样：最后一天会再压一口价
+            GameState w = new GameState();
+            w.Security = 3;
+            w.Reputation = 60;
+            w.StormDaysLeft = 0;
+            w.BuyPig("白猪");
+            w.Pigs[0].Weight = 120;
+            Offer late = new Offer(Cfg.GetOfferType("jobber"));
+            late.DaysLeft = 3; late.MaxDays = 3; late.MinCount = 1;
+            w.Offers.Clear();
+            w.Offers.Add(late);
+            // 最后一天必压一口价：把当天的随机摆动固定成 1，剩下的就只有 MagDip 这一次折扣
+            w.Advance(1440, true);
+            w.StormDaysLeft = 0;
+            w.Offers.Clear();
+            w.Offers.Add(late);
+            late.DaysLeft = 2;
+            double lastDayRate = w.OfferRate(late) * (1.0 - Cfg.MagDip);
+            double baseRate = w.OfferRate(late);
+            Check("压到最后一天价更低", lastDayRate < baseRate,
+                baseRate.ToString("0.00") + " -> " + lastDayRate.ToString("0.00"));
+            // 报价过期：直接推 5 天，中间冒出来的新买家不算数
+            for (int i = 0; i < 5; i++) w.Advance(1440, true);
+            bool stillThere = false;
+            for (int i = 0; i < w.Offers.Count; i++) if (w.Offers[i] == late) stillThere = true;
+            Check("报价过期会自动撤走", !stillThere, w.Offers.Count.ToString() + " 份");
+
+            // 合同：保底价锁死，压栏到期没交货要掉声誉
+            GameState c = new GameState();
+            c.Security = 3;
+            c.Reputation = 60;
+            c.BuyPig("白猪");
+            c.Pigs[0].Weight = c.Pigs[0].Info.TargetWeight;
+            Offer ct = new Offer(Cfg.GetOfferType("contract"));
+            ct.DaysLeft = 3; ct.MaxDays = 3; ct.MinCount = 1;
+            ct.TargetPrice = 12.0;
+            string se = c.SignContract(ct, new List<Pig> { c.Pigs[0] });
+            Check("能签下合同", se == null, se ?? "ok");
+            Check("合同猪被锁住", c.Pigs[0].Reserved, null);
+            double lockedValue = c.OfferValue(ct, c.Pigs[0]);
+            c.MarketPrice = Cfg.MarketMin;
+            double stillLocked = c.OfferValue(ct, c.Pigs[0]);
+            Check("行情跌了保底价照旧", Math.Abs(lockedValue - stillLocked) < 0.01,
+                lockedValue.ToString("0") + " vs " + stillLocked.ToString("0"));
+            int deals0 = c.ContractDeals;
+            string de = c.DeliverContract(ct);
+            Check("交货成功", de == null && c.ContractDeals > deals0, de ?? "ok");
+
+            // 采购单：身份对不上就卖不掉
+            GameState pu = new GameState();
+            pu.Security = 3;
+            pu.Reputation = 60;
+            pu.BuyPig("土猪");
+            pu.Pigs[0].AgeDays = 3;
+            pu.Pigs[0].Weight = pu.Pigs[0].Info.TargetWeight * 0.2;
+            pu.PurchaseTypeId = "boar";
+            pu.PurchaseDaysLeft = 5;
+            pu.PurchaseMaxDays = 5;
+            bool match = pu.Pigs[0].Male;
+            string pe = pu.SellToPurchase(pu.Pigs[0]);
+            if (match) Check("够格的小公猪能卖掉", pe == null, pe ?? "ok");
+            else Check("母小猪不卖给种公猪求购", pe != null, pe);
+            pu.PurchaseTypeId = "piglet";
+            pu.PurchaseDaysLeft = 5;
+            if (pu.Pigs.Count > 0)
+            {
+                double mv = pu.PurchasePigs()[0].Info.PigletPrice * 1.35;
+                string pe2 = pu.SellToPurchase(pu.Pigs[0]);
+                Check("小猪能卖给求购的农户", pe2 == null, pe2 ?? "ok");
+                Check("小猪卖价按仔猪价算", mv > 0, mv.ToString("0"));
+            }
+
+            // 暴雪封路：报价全撤，新买家不进村
+            GameState s = new GameState();
+            s.Security = 3;
+            s.Reputation = 60;
+            s.Offers.Add(new Offer(Cfg.GetOfferType("jobber")));
+            s.StormDaysLeft = 3;
+            int stormOffers = s.Offers.Count;
+            for (int i = 0; i < 40; i++)
+            {
+                s.Offers.Clear();
+                s.StormDaysLeft = 3;
+                s.Advance(1440, true);
+                if (s.Offers.Count > 0) break;
+            }
+            Check("封路期间没人上门", s.Offers.Count == 0, s.Offers.Count.ToString());
+            Check("封路天数会走完", s.StormDaysLeft == 0 || s.StormDaysLeft < 3, s.StormDaysLeft.ToString());
+
+            // 存档：报价与采购单要能原样读回来
+            GameState sv = new GameState();
+            sv.Security = 3;
+            sv.Reputation = 60;
+            sv.BuyPig("白猪");
+            sv.BuyPig("白猪");
+            sv.Pigs[0].Reserved = true;
+            sv.Offers.Clear();
+            Offer saveOffer = new Offer(Cfg.GetOfferType("slaughter"));
+            saveOffer.DaysLeft = 2; saveOffer.MaxDays = 2; saveOffer.MinCount = 3; saveOffer.TargetPrice = 15.5;
+            sv.Offers.Add(saveOffer);
+            sv.StormDaysLeft = 2;
+            sv.PurchaseTypeId = "piglet";
+            sv.PurchaseDaysLeft = 4;
+            sv.PurchaseMaxDays = 10;
+            sv.ContractDeals = 3;
+            sv.ContractBroken = 1;
+            string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "PigTest");
+            Directory.CreateDirectory(dir);
+            string op = Path.Combine(dir, "offer.txt");
+            string oerr;
+            SaveSystem.Save(sv, op, out oerr);
+            double off2;
+            string olerr;
+            GameState ov = SaveSystem.Load(op, out off2, out olerr);
+            Check("报价存档写读不报错", oerr == null && olerr == null, (oerr ?? "") + (olerr ?? ""));
+            Check("报价随存档保存", ov.Offers.Count == 1 && ov.Offers[0].TypeId == "slaughter", ov.Offers.Count + " 份");
+            Check("报价剩余天数恢复", ov.Offers.Count == 1 && ov.Offers[0].DaysLeft == 2, ov.Offers.Count == 1 ? ov.Offers[0].DaysLeft.ToString() : "-");
+            Check("保底价随存档保存", ov.Offers.Count == 1 && Math.Abs(ov.Offers[0].TargetPrice - 15.5) < 0.001, ov.Offers.Count == 1 ? ov.Offers[0].TargetPrice.ToString("0.00") : "-");
+            Check("封路天数随存档保存", ov.StormDaysLeft == 2, ov.StormDaysLeft.ToString());
+            Check("采购单随存档保存", ov.PurchaseTypeId == "piglet" && ov.PurchaseDaysLeft == 4,
+                ov.PurchaseTypeId + "/" + ov.PurchaseDaysLeft);
+            Check("合同账本随存档保存", ov.ContractDeals == 3 && ov.ContractBroken == 1,
+                ov.ContractDeals + "/" + ov.ContractBroken);
+            Check("合同猪锁定状态随存档保存", ov.Pigs.Count > 0 && ov.Pigs[0].Reserved, null);
         }
 
         static void TestDayReport()

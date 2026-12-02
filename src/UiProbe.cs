@@ -147,10 +147,10 @@ namespace PigTycoon
 
             List<ActionButton> chips = new List<ActionButton>();
             for (int i = 0; i < acts.Count; i++) if (acts[i].Width == 66) chips.Add(acts[i]);
-            Check("中心栏有三个入口按钮", chips.Count == 3, chips.Count + " 个");
+            Check("中心栏有四个入口按钮", chips.Count == 4, chips.Count + " 个");
             string chipText = "";
             for (int i = 0; i < chips.Count; i++) chipText += chips[i].Text + " ";
-            Check("入口按钮为成就/日报/配种", chipText.Contains("成就") && chipText.Contains("日报") && chipText.Contains("配种"), chipText.Trim());
+            Check("入口按钮为收猪/配种/日报/成就", chipText.Contains("收猪") && chipText.Contains("配种") && chipText.Contains("日报") && chipText.Contains("成就"), chipText.Trim());
 
             List<SparkPanel> sparks = All<SparkPanel>(f);
             Check("行情卡带走势图", sparks.Count == 1, sparks.Count + " 个");
@@ -308,6 +308,41 @@ namespace PigTycoon
                 string dshot = Shot(dd, "daily.png");
                 Check("日报对话框可渲染", new System.IO.FileInfo(dshot).Length > 8000, dshot);
                 dd.Close();
+
+                // 收猪对话框：造一头能卖的猪 + 一份报价，确认卡片真的画出来了
+                g.Reputation = 60;
+                g.Money = 200000;
+                g.StormDaysLeft = 0;
+                g.PurchaseTypeId = "";
+                string be = g.BuyPig("白猪");
+                Check("收猪用例备好一头猪", be == null && g.Pigs.Count > 0, be ?? "ok");
+                if (g.Pigs.Count > 0)
+                {
+                    g.Pigs[0].Weight = g.Pigs[0].Info.TargetWeight * 0.95;
+                    g.Pigs[0].AgeDays = 40;
+                }
+                g.Offers.Clear();
+                Offer probeOffer = new Offer(Cfg.GetOfferType("jobber"));
+                probeOffer.DaysLeft = 2;
+                probeOffer.MaxDays = 2;
+                probeOffer.MinCount = 1;
+                g.Offers.Add(probeOffer);
+
+                OfferDialog og = new OfferDialog(g, null);
+                og.CreateControl(); og.Show(); Application.DoEvents();
+                Check("收猪对话框打开", og.IsHandleCreated, null);
+                og.RefreshVisual();
+                Application.DoEvents();
+                Check("收猪对话框列出报价卡", og.CardCount >= 1, og.CardCount + " 张");
+                List<Label> ol = All<Label>(og);
+                string offerText = "";
+                for (int i = 0; i < ol.Count; i++) offerText += ol[i].Text + "|";
+                Check("报价卡显示买家与单价", offerText.Contains("猪贩子") && offerText.Contains("/kg"), null);
+                Check("报价卡显示剩余天数", offerText.Contains("剩 "), null);
+                string oshot = Shot(og, "offers.png");
+                Check("收猪对话框可渲染", new System.IO.FileInfo(oshot).Length > 8000, oshot);
+                og.Close();
+                g.Offers.Clear();
             }
             catch (Exception ex)
             {

@@ -591,6 +591,8 @@ namespace PigTycoon
             Button bAch = MakeChip("成就", delegate { OpenAchievements(); }, Color.FromArgb(242, 193, 78));
             Button bDay = MakeChip("日报", delegate { OpenDaily(); }, Color.FromArgb(150, 140, 190));
             Button bBreed = MakeChip("配种", delegate { OpenBreed(); }, Color.FromArgb(229, 140, 170));
+            Button bOffer = MakeChip("收猪", delegate { OpenOffers(); }, Color.FromArgb(126, 168, 224));
+            bar.Controls.Add(bOffer);
             bar.Controls.Add(bBreed);
             bar.Controls.Add(bDay);
             bar.Controls.Add(bAch);
@@ -600,7 +602,8 @@ namespace PigTycoon
                 bAch.Left = bar.Width - 16 - 66;
                 bDay.Left = bAch.Left - 6 - 66;
                 bBreed.Left = bDay.Left - 6 - 66;
-                int room = bBreed.Left - lblTableSum.Left - 14;
+                bOffer.Left = bBreed.Left - 6 - 66;
+                int room = bOffer.Left - lblTableSum.Left - 14;
                 lblTableSum.Width = room > 80 ? room : 80;
             });
 
@@ -988,13 +991,35 @@ namespace PigTycoon
             lblClean.Text = "清洁度 " + g.Cleanliness.ToString("0") + "%　·　" + cleanHint;
             lblClean.ForeColor = g.Cleanliness < 40 ? Color.FromArgb(232, 150, 120) : Color.FromArgb(160, 174, 161);
 
-            if (g.EventKind != 0 && g.EventDaysLeft > 0)
+            // 事件卡优先显示正在发生的事，其次才是上门生意；都没有才算风平浪静
+            if (g.StormDaysLeft > 0)
             {
+                cEvent.Cap.Text = "当前事件  ·  封路中";
+                cEvent.Val.Text = "暴雪封路（剩 " + g.StormDaysLeft + " 天）";
+                cEvent.Val.ForeColor = Color.FromArgb(126, 168, 224);
+            }
+            else if (g.EventKind != 0 && g.EventDaysLeft > 0)
+            {
+                cEvent.Cap.Text = "当前事件  ·  行情";
                 cEvent.Val.Text = g.EventName + "（剩 " + g.EventDaysLeft + " 天）";
                 cEvent.Val.ForeColor = g.EventKind == 1 || g.EventKind == 3 || g.EventKind == 6 ? Color.FromArgb(111, 207, 123) : Color.FromArgb(229, 83, 75);
             }
+            else if (g.Offers != null && g.Offers.Count > 0)
+            {
+                Offer first = g.Offers[0];
+                cEvent.Cap.Text = "当前事件  ·  " + (g.Offers.Count > 1 ? "共 " + g.Offers.Count + " 拨人上门" : "有人上门");
+                cEvent.Val.Text = first.BuyerName + " 收" + first.KindName + "（剩 " + first.DaysLeft + " 天）";
+                cEvent.Val.ForeColor = Color.FromArgb(248, 205, 96);
+            }
+            else if (g.CurrentPurchaseType != null)
+            {
+                cEvent.Cap.Text = "当前事件  ·  求购";
+                cEvent.Val.Text = g.CurrentPurchaseType.Name + "（剩 " + g.PurchaseDaysLeft + " 天）";
+                cEvent.Val.ForeColor = Color.FromArgb(150, 205, 190);
+            }
             else
             {
+                cEvent.Cap.Text = "当前事件";
                 cEvent.Val.Text = "风平浪静";
                 cEvent.Val.ForeColor = Color.FromArgb(150, 160, 150);
             }

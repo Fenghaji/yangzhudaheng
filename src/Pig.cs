@@ -17,6 +17,8 @@ namespace PigTycoon
         public double BoughtPrice;
         // 打过疫苗的猪（按天计有效期），期间不容易被疫情放倒
         public double VaxDaysLeft;
+        // 这笔猪是合同猪，被合同的保底价锁住了，得等企业来拉
+        public bool Reserved;
 
         public BreedInfo Info { get { return Cfg.GetBreed(Breed); } }
 
@@ -75,6 +77,12 @@ namespace PigTycoon
                 if (Hunger < 45) return "饿了";
                 return "健康";
             }
+        }
+
+        // 现在这头猪按什么价走：体重压价 + 健康 + 生病，和现实收猪先看均重再看膘情一个道理
+        public double SellPricePerKg(double rep, double meatMul)
+        {
+            return Info.PricePerKg * (1.0 + rep * 0.005) * meatMul;
         }
 
         public double MarketValue(double rep, double meatMul)

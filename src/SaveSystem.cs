@@ -97,6 +97,27 @@ namespace PigTycoon
                 }
                 sb.AppendLine("肉价历史=" + hist.ToString());
                 sb.AppendLine("已达成成就=" + string.Join(",", g.AchDone.ToArray()));
+                // 上门的生意：报价、采购单、封路、合同账本
+                sb.AppendLine("封路剩余=" + g.StormDaysLeft.ToString());
+                sb.AppendLine("采购类型=" + g.PurchaseTypeId);
+                sb.AppendLine("采购剩余=" + g.PurchaseDaysLeft.ToString());
+                sb.AppendLine("采购总天数=" + g.PurchaseMaxDays.ToString());
+                sb.AppendLine("合同成交=" + g.ContractDeals.ToString());
+                sb.AppendLine("合同黄了=" + g.ContractBroken.ToString());
+                sb.AppendLine("[报价]");
+                sb.AppendLine("# 类型|买家|收什么|位掩码|倍率|剩余天|总天数|最少头数|保底价");
+                if (g.Offers != null)
+                {
+                    for (int i = 0; i < g.Offers.Count; i++)
+                    {
+                        Offer o = g.Offers[i];
+                        sb.AppendLine(o.TypeId + "|" + o.BuyerName + "|" + o.KindName + "|" + o.Kinds.ToString() + "|" +
+                            o.Mul.ToString("0.####", CultureInfo.InvariantCulture) + "|" +
+                            o.DaysLeft.ToString() + "|" + o.MaxDays.ToString() + "|" + o.MinCount.ToString() + "|" +
+                            o.TargetPrice.ToString("0.####", CultureInfo.InvariantCulture));
+                    }
+                }
+                sb.AppendLine("[报价结束]");
                 sb.AppendLine("[猪栏]");
                 sb.AppendLine("# 编号|名字|品种|体重kg|健康|饥饿|日龄|公猪|生病|怀孕剩余天|购入价");
                 for (int i = 0; i < g.Pigs.Count; i++)
@@ -110,7 +131,8 @@ namespace PigTycoon
                         (p.Male ? "1" : "0") + "|" + (p.Sick ? "1" : "0") + "|" +
                         p.PregnantDaysLeft.ToString("0.###", CultureInfo.InvariantCulture) + "|" +
                         p.BoughtPrice.ToString("0.##", CultureInfo.InvariantCulture) + "|" +
-                        p.VaxDaysLeft.ToString("0.###", CultureInfo.InvariantCulture));
+                        p.VaxDaysLeft.ToString("0.###", CultureInfo.InvariantCulture) + "|" +
+                        (p.Reserved ? "1" : "0"));
                 }
                 sb.AppendLine("[猪栏结束]");
                 sb.AppendLine("[日报]");
@@ -154,6 +176,20 @@ namespace PigTycoon
         }
 
         // 原料价读回来要落在自己的区间里：手改过的存档不该把行情做得离谱
+        private static double Num2(string raw, double def)
+        {
+            double v;
+            if (double.TryParse(raw, NumberStyles.Any, CultureInfo.InvariantCulture, out v)) return v;
+            return def;
+        }
+
+        private static int Int2(string raw, int def)
+        {
+            int v;
+            if (int.TryParse(raw, out v)) return v;
+            return def;
+        }
+
         private static double ClampIng(Dictionary<string, string> d, string key, string id)
         {
             Ingredient ing = Cfg.GetIng(id);
@@ -189,6 +225,7 @@ namespace PigTycoon
                 List<string> pigLines = new List<string>();
                 List<string> logLines = new List<string>();
                 List<string> reportLines = new List<string>();
+                List<string> offerLines = new List<string>();
                 int section = 0;
 
                 for (int i = 0; i < lines.Length; i++)
@@ -201,6 +238,8 @@ namespace PigTycoon
                     if (t == "[猪栏结束]") { section = 0; continue; }
                     if (t == "[日报]") { section = 3; continue; }
                     if (t == "[日报结束]") { section = 0; continue; }
+                    if (t == "[报价]") { section = 4; continue; }
+                    if (t == "[报价结束]") { section = 0; continue; }
                     if (t == "[日志]") { section = 2; continue; }
                     if (t == "[日志结束]") { section = 0; continue; }
                     if (t.StartsWith("#")) continue;
@@ -208,6 +247,7 @@ namespace PigTycoon
                     if (section == 1) { pigLines.Add(t); continue; }
                     if (section == 2) { logLines.Add(t); continue; }
                     if (section == 3) { reportLines.Add(t); continue; }
+                    if (section == 4) { offerLines.Add(t); continue; }
                     int eq = t.IndexOf('=');
                     if (eq > 0)
                     {
@@ -288,6 +328,7 @@ namespace PigTycoon
                         double.TryParse(parts[11], NumberStyles.Any, CultureInfo.InvariantCulture, out vd);
                         p.VaxDaysLeft = vd;
                     }
+                    if (parts.Length > 12) p.Reserved = parts[12] == "1";
                     g.Pigs.Add(p);
                 }
 
@@ -305,6 +346,38 @@ namespace PigTycoon
             string recipe;
             if (d.TryGetValue("配方", out recipe) && recipe != null && recipe.Length >= 3)
                 g.SetRecipe(recipe[0] == '1', recipe[1] == '1', recipe[2] == '1');
+
+            // 上门的生意：旧存档没有这些字段，读出来就是「没人上门」
+            g.StormDaysLeft = Int(d, "封路剩余", 0);
+            if (g.StormDaysLeft < 0) g.StormDaysLeft = 0;
+            g.PurchaseDaysLeft = Int(d, "采购剩余", 0);
+            if (g.PurchaseDaysLeft < 0) g.PurchaseDaysLeft = 0;
+            g.PurchaseMaxDays = Int(d, "采购总天数", 0);
+            g.ContractDeals = Int(d, "合同成交", 0);
+            g.ContractBroken = Int(d, "合同黄了", 0);
+            string ptype;
+            if (d.TryGetValue("采购类型", out ptype) && ptype != null && ptype.Length > 0 && Cfg.GetPurchaseType(ptype) != null)
+                g.PurchaseTypeId = ptype;
+            else
+                g.PurchaseDaysLeft = 0;
+            for (int i = 0; i < offerLines.Count; i++)
+            {
+                string[] op = offerLines[i].Split('|');
+                if (op.Length < 6) continue;
+                OfferType ot = Cfg.GetOfferType(op[0]);
+                if (ot == null || g.Offers.Count >= Cfg.MaxOffers) continue;
+                Offer o = new Offer(ot);
+                if (op[1].Length > 0) o.BuyerName = op[1];
+                if (op[2].Length > 0) o.KindName = op[2];
+                int kinds; if (int.TryParse(op[3], out kinds)) o.Kinds = kinds;
+                o.Mul = Num2(op[4], ot.Mul);
+                o.DaysLeft = Int2(op[5], ot.MinDays);
+                o.MaxDays = op.Length > 6 ? Int2(op[6], o.DaysLeft) : o.DaysLeft;
+                o.MinCount = op.Length > 7 ? Int2(op[7], ot.MinCount) : ot.MinCount;
+                o.TargetPrice = op.Length > 8 ? Num2(op[8], 0) : 0;
+                if (o.DaysLeft <= 0) continue;
+                g.Offers.Add(o);
+            }
                 if (g.CyclePhase < 0 || g.CyclePhase >= 1.0) g.CyclePhase = 0.30;
                 {
                     string obRaw;

@@ -472,6 +472,10 @@ namespace PigTycoon
             Add("15 提示音", "卖猪、升阶、解锁成就时会有一声系统提示音（成功高音、失败低音）。在「菜单」里可以开关。");
             Add("16 饲料原料", "猪料由玉米（能量）和豆粕（蛋白）配成，两种主料价格各自波动，行情卡第二行就是它们。玉米看收成、豆粕看进口，跌了就囤料。");
             Add("17 调整配方", "「购买饲料」里可以往配方里加麦麸、花生粕、鱼粉（最多两种）：麦麸便宜但长得慢，花生粕省豆粕钱，鱼粉贵却明显料肉比更好、长势更快。精料省料不省钱，粗料省钱不省时间。");
+            Add("18 收猪上门", "每天都会有人上门收猪，点表格上方的「收猪」看报价：散户收得便宜但什么都收，猪贩子价高些要 2 头起，屠宰场出价最高但一次至少 3 头。报价只留 2~3 天，越临近到期越压价，早卖晚卖差得出来。体重不到品种目标 85% 会被压价，最多压 25%。");
+            Add("19 合同猪", "声誉到 20 会有合同猪企业上门：价按当天行情打 97 折，但签单后行情再跌也照这个价收——等于上了保险。签完猪被锁住，养到达标才能交货；拖着不交货会毁约，掉 8 点声誉。");
+            Add("20 求购仔猪", "小猪、种公猪、后备母猪也会有人上门求购，出价比当初买仔猪还高。想周转现金或者调整种群结构，可以拿它换钱，但卖掉的就再也养不大了。");
+            Add("21 突发：封路与行情", "暴雪封路 2~4 天：没有车来收猪、不让买料，猪圈还会脏得更快。节日需求会把肉价顶上去，是该出手的时候；猪价暴跌会砍掉两成多，扛过去又是一轮。");
 
             FootButton("知道了", delegate { Close(); });
         }
@@ -767,6 +771,229 @@ namespace PigTycoon
             Changed();
             Fill();
             Warn("配种成功：「" + s.Name + "」怀孕了，6 天后产仔。");
+        }
+    }
+
+    public class OfferDialog : DarkDialog
+    {
+        private Panel content;
+        private Label hint;
+        private int cardCount = 0;
+
+        public OfferDialog(GameState g, Action after)
+            : base(g, after, "收猪", 660, 600)
+        {
+            Body.Controls.Add(Line("上门的买家", 13f, Color.FromArgb(126, 168, 224), true));
+            Body.Controls.Add(Line("买家只留 1-3 天，越往后价越低，走之前还会再压一口价。关掉这个窗口，生意照样在跑。",
+                8.8f, Color.FromArgb(160, 170, 160), false));
+
+            hint = Line("", 9f, Color.FromArgb(150, 162, 150), false);
+            Body.Controls.Add(hint);
+
+            content = new Panel();
+            content.Width = ContentWidth;
+            content.Height = 10;
+            content.BackColor = Color.FromArgb(20, 24, 21);
+            Body.Controls.Add(content);
+
+            FootButton("关闭", delegate { Close(); });
+            Fill();
+        }
+
+        // UiProbe 用来数卡片，不依赖截图
+        public int CardCount { get { return cardCount; } }
+        public string HintText { get { return hint == null ? "" : hint.Text; } }
+
+        public void RefreshVisual()
+        {
+            Fill();
+        }
+
+        private void Fill()
+        {
+            content.SuspendLayout();
+            content.Controls.Clear();
+            cardCount = 0;
+            int y = 0;
+
+            if (G.StormDaysLeft > 0)
+            {
+                Panel storm = Card(44);
+                storm.Location = new Point(0, y);
+                content.Controls.Add(storm);
+                Put(storm, "暴雪封路 " + G.StormDaysLeft + " 天", 14, 12, 9.5f, Color.FromArgb(126, 168, 224), true);
+                Put(storm, "车进不来，这几天没人上门，料也拉不回来", 160, 13, 8.8f, Color.FromArgb(160, 170, 160), false);
+                y += 52;
+            }
+
+            if (G.Offers != null)
+            {
+                for (int i = 0; i < G.Offers.Count; i++)
+                {
+                    Offer o = G.Offers[i];
+                    Panel card = MakeOfferCard(o);
+                    card.Location = new Point(0, y);
+                    content.Controls.Add(card);
+                    y += card.Height + 8;
+                    cardCount++;
+                }
+            }
+
+            PurchaseType pt = G.CurrentPurchaseType;
+            if (pt != null)
+            {
+                Panel card = MakePurchaseCard(pt);
+                card.Location = new Point(0, y);
+                content.Controls.Add(card);
+                y += card.Height + 8;
+                cardCount++;
+            }
+
+            if (cardCount == 0)
+            {
+                Label empty = Line("这会儿没人上门。行情好的时候买家来得勤，不着急就把猪再压几天。",
+                    9f, Color.FromArgb(150, 160, 150), false);
+                empty.Location = new Point(0, 0);
+                empty.Width = ContentWidth;
+                content.Controls.Add(empty);
+                y = 40;
+                hint.Text = "暂时没有上门的买家";
+                hint.ForeColor = Color.FromArgb(150, 162, 150);
+            }
+            else
+            {
+                hint.Text = "共 " + cardCount + " 份上门的生意";
+                hint.ForeColor = Color.FromArgb(150, 205, 190);
+            }
+
+            content.Height = y > 10 ? y : 10;
+            content.ResumeLayout();
+        }
+
+        private Panel MakeOfferCard(Offer o)
+        {
+            Panel card = Card(112);
+            card.BackColor = Color.FromArgb(29, 36, 32);
+            Color accent = o.Contract ? Color.FromArgb(150, 140, 190)
+                : (o.IsHog && o.IsBreeder && o.IsSow ? Color.FromArgb(196, 160, 96)
+                : (o.Mul >= 1.10 ? Color.FromArgb(111, 207, 123) : Color.FromArgb(242, 193, 78)));
+
+            Panel stripe = new Panel();
+            stripe.BackColor = accent;
+            stripe.Location = new Point(0, 0);
+            stripe.Size = new Size(4, card.Height);
+            card.Controls.Add(stripe);
+
+            Put(card, o.BuyerName, 14, 8, 10f, accent, true);
+            double rate = G.OfferRate(o);
+            Put(card, Cfg.Money2(rate) + "/kg", 300, 8, 10f, Color.FromArgb(248, 205, 96), true);
+            Put(card, "剩 " + o.DaysLeft + "/" + o.MaxDays + " 天", 460, 9, 9f,
+                o.DaysLeft <= 1 ? Color.FromArgb(229, 120, 105) : Color.FromArgb(160, 172, 160), false);
+
+            List<Pig> picks = G.OfferPicks(o);
+            double total = 0;
+            for (int i = 0; i < picks.Count; i++) total += G.OfferValue(o, picks[i]);
+            int pool = G.OfferPigs(o).Count;
+            int need = G.OfferMinimum(o);
+            int signed = 0;
+            for (int i = 0; i < G.Pigs.Count; i++) if (G.Pigs[i].Reserved) signed++;
+
+            string line1 = o.Info == null ? "" : o.Info.Desc;
+            Put(card, line1, 14, 34, 8.5f, Color.FromArgb(150, 162, 150), false);
+
+            string line2;
+            if (signed > 0 && o.Contract) line2 = "合同里已压 " + signed + " 头，长到均重就到手";
+            else if (pool < need) line2 = "栏里够格的只有 " + pool + " 头，至少 " + need + " 头才成交";
+            else line2 = "可卖 " + picks.Count + " 头，合计约 " + Cfg.Money(total);
+            Put(card, line2, 14, 56, 8.8f,
+                (signed == 0 && pool < need) ? Color.FromArgb(196, 132, 120) : Color.FromArgb(196, 208, 194), false);
+
+            Label btnLabel = Put(card, "", 0, 0, 1f, Color.Transparent, false);
+            btnLabel.Visible = false;
+
+            Button go = Button(card, ContractButtonText(o, pool, need, signed), 0, 76, 132, 26,
+                delegate { DoAccept(o); }, Color.FromArgb(36, 46, 40));
+            go.Left = card.Width - 148;
+            go.Width = 132;
+
+            Button no = Button(card, "婉拒", 0, 76, 56, 26,
+                delegate { DoDecline(o); }, Color.FromArgb(31, 38, 33));
+            no.Left = card.Width - 148 - 62;
+            no.Width = 56;
+
+            go.Enabled = pool >= need || signed > 0;
+            return card;
+        }
+
+        private string ContractButtonText(Offer o, int pool, int need, int signed)
+        {
+            if (o.Contract) return signed > 0 ? "交货收钱" : "签合同";
+            return "整批成交";
+        }
+
+        private Panel MakePurchaseCard(PurchaseType t)
+        {
+            Panel card = Card(112);
+            Color accent = Color.FromArgb(150, 205, 190);
+
+            Panel stripe = new Panel();
+            stripe.BackColor = accent;
+            stripe.Location = new Point(0, 0);
+            stripe.Size = new Size(4, card.Height);
+            card.Controls.Add(stripe);
+
+            Put(card, t.Name + " · " + t.Buyer, 14, 8, 10f, accent, true);
+            Put(card, "剩 " + G.PurchaseDaysLeft + " 天", 460, 9, 9f, Color.FromArgb(160, 172, 160), false);
+            Put(card, t.Desc, 14, 34, 8.5f, Color.FromArgb(150, 162, 150), false);
+
+            List<Pig> pool = G.PurchasePigs();
+            if (pool.Count == 0)
+            {
+                Put(card, "栏里没有人家要的那种猪（仔猪 / 小公猪 / 后备小母猪）", 14, 56, 8.8f, Color.FromArgb(196, 132, 120), false);
+            }
+            else
+            {
+                Pig best = pool[0];
+                Put(card, "栏里够格 " + pool.Count + " 头，最值钱的「" + best.Name + "」可卖 "
+                    + Cfg.Money(t.Value(best)), 14, 56, 8.8f, Color.FromArgb(196, 208, 194), false);
+                Button go = Button(card, "卖掉「" + best.Name + "」", 0, 76, 132, 26,
+                    delegate { DoSellPurchase(best); }, Color.FromArgb(36, 46, 40));
+                go.Left = card.Width - 148;
+                go.Width = 132;
+            }
+            return card;
+        }
+
+        private void DoAccept(Offer o)
+        {
+            if (o.Contract && G.NeedsContractSigning(o))
+            {
+                string se = G.SignContract(o, G.OfferPicks(o));
+                if (se != null) { Warn(se); return; }
+                Changed();
+                Fill();
+                return;
+            }
+            string err = G.AcceptOffer(o);
+            if (err != null) { Warn(err); return; }
+            Changed();
+            Fill();
+        }
+
+        private void DoDecline(Offer o)
+        {
+            string err = G.DeclineOffer(o);
+            if (err != null) { Warn(err); return; }
+            Changed();
+            Fill();
+        }
+
+        private void DoSellPurchase(Pig p)
+        {
+            string err = G.SellToPurchase(p);
+            if (err != null) { Warn(err); return; }
+            Changed();
+            Fill();
         }
     }
 
