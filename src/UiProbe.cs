@@ -164,6 +164,15 @@ namespace PigTycoon
             for (int i = 0; i < kpis.Count; i++) if (kpis[i].Spark != null) kpiSpark++;
             Check("KPI卡均带迷你走势", kpiSpark == kpis.Count && kpiSpark > 0, kpiSpark + "/" + kpis.Count);
             Check("导航含五个分组标题", labelText.Contains("养殖") && labelText.Contains("经营") && labelText.Contains("育种") && labelText.Contains("社交") && labelText.Contains("报表"), null);
+            int kpiIcon = 0;
+            for (int i = 0; i < kpis.Count; i++) if (kpis[i].Icon != IconKind.None) kpiIcon++;
+            Check("KPI卡均带图案图标", kpiIcon == kpis.Count && kpiIcon > 0, kpiIcon + "/" + kpis.Count);
+            int navIcon = 0;
+            for (int i = 0; i < chips.Count; i++) if (chips[i].Icon != IconKind.None) navIcon++;
+            Check("导航入口均带图标", navIcon == chips.Count && navIcon > 0, navIcon + "/" + chips.Count);
+            int actIcon = 0;
+            for (int i = 0; i < acts.Count; i++) if (!string.IsNullOrEmpty(acts[i].Description) && acts[i].Icon != IconKind.None) actIcon++;
+            Check("日常操作均带图标", actIcon == 11, actIcon + " 个");
 
             int describedActions = 0;
             int lastActionBottom = 0;

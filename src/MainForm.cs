@@ -31,6 +31,226 @@ namespace PigTycoon
         }
     }
 
+    // v2.8 引入方案A的图案/美术语言：纯 GDI+ 矢量图标，无外部资源、不破坏单 exe。
+    public enum IconKind
+    {
+        None, Money, Pig, Feed, Star, Chart, Leaf, Syringe, Heart, Card, Coin, Map, Bank,
+        Person, Box, Tree, Flag, Link, List, Trophy, Broom, Cross, Tag, Tags, Expand, Gear,
+        Shield, Virus, Sun, Scale
+    }
+
+    public static class IconPainter
+    {
+        public static void Draw(Graphics g, IconKind kind, Rectangle r, Color c)
+        {
+            if (kind == IconKind.None || r.Width < 4 || r.Height < 4) return;
+            bool aa = g.SmoothingMode != System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            if (aa) g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (SolidBrush b = new SolidBrush(c))
+            using (Pen p = new Pen(c, Math.Max(1.2f, r.Width / 12f)))
+            {
+                float x = r.X, y = r.Y, w = r.Width, h = r.Height;
+                switch (kind)
+                {
+                    case IconKind.Money:
+                        g.DrawRectangle(p, x + 1, y + h * 0.22f, w - 2, h * 0.56f);
+                        g.FillEllipse(b, x + w * 0.36f, y + h * 0.36f, w * 0.28f, h * 0.28f);
+                        break;
+                    case IconKind.Pig:
+                        DrawPigFace(g, r, c, false);
+                        break;
+                    case IconKind.Feed:
+                        g.FillPolygon(b, new PointF[] { new PointF(x + w * 0.25f, y + h * 0.3f), new PointF(x + w * 0.75f, y + h * 0.3f), new PointF(x + w * 0.9f, y + h * 0.9f), new PointF(x + w * 0.1f, y + h * 0.9f) });
+                        g.FillRectangle(b, x + w * 0.35f, y + h * 0.08f, w * 0.3f, h * 0.2f);
+                        break;
+                    case IconKind.Star:
+                        g.FillPolygon(b, StarPts(x + w / 2, y + h / 2, w * 0.5f, h * 0.5f));
+                        break;
+                    case IconKind.Chart:
+                        g.FillRectangle(b, x + w * 0.12f, y + h * 0.55f, w * 0.2f, h * 0.35f);
+                        g.FillRectangle(b, x + w * 0.4f, y + h * 0.3f, w * 0.2f, h * 0.6f);
+                        g.FillRectangle(b, x + w * 0.68f, y + h * 0.1f, w * 0.2f, h * 0.8f);
+                        break;
+                    case IconKind.Leaf:
+                        g.FillEllipse(b, x + w * 0.15f, y + h * 0.1f, w * 0.7f, h * 0.6f);
+                        g.DrawLine(p, x + w * 0.2f, y + h * 0.9f, x + w * 0.75f, y + h * 0.25f);
+                        break;
+                    case IconKind.Syringe:
+                        g.FillRectangle(b, x + w * 0.3f, y + h * 0.25f, w * 0.4f, h * 0.5f);
+                        g.DrawLine(p, x + w * 0.5f, y + h * 0.75f, x + w * 0.5f, y + h * 0.95f);
+                        g.DrawLine(p, x + w * 0.5f, y + h * 0.05f, x + w * 0.5f, y + h * 0.25f);
+                        g.DrawLine(p, x + w * 0.3f, y + h * 0.12f, x + w * 0.7f, y + h * 0.12f);
+                        break;
+                    case IconKind.Heart:
+                        g.FillEllipse(b, x + w * 0.12f, y + h * 0.15f, w * 0.4f, h * 0.4f);
+                        g.FillEllipse(b, x + w * 0.48f, y + h * 0.15f, w * 0.4f, h * 0.4f);
+                        g.FillPolygon(b, new PointF[] { new PointF(x + w * 0.14f, y + h * 0.4f), new PointF(x + w * 0.86f, y + h * 0.4f), new PointF(x + w * 0.5f, y + h * 0.92f) });
+                        break;
+                    case IconKind.Card:
+                        g.DrawRectangle(p, x + w * 0.15f, y + h * 0.1f, w * 0.7f, h * 0.8f);
+                        g.DrawLine(p, x + w * 0.28f, y + h * 0.35f, x + w * 0.72f, y + h * 0.35f);
+                        g.DrawLine(p, x + w * 0.28f, y + h * 0.55f, x + w * 0.72f, y + h * 0.55f);
+                        break;
+                    case IconKind.Coin:
+                        g.FillEllipse(b, x + w * 0.1f, y + h * 0.1f, w * 0.8f, h * 0.8f);
+                        using (SolidBrush hb = new SolidBrush(Color.FromArgb(90, 0, 0, 0)))
+                            g.FillEllipse(hb, x + w * 0.32f, y + h * 0.32f, w * 0.36f, h * 0.36f);
+                        break;
+                    case IconKind.Map:
+                        g.FillEllipse(b, x + w * 0.2f, y + h * 0.08f, w * 0.6f, h * 0.55f);
+                        g.FillPolygon(b, new PointF[] { new PointF(x + w * 0.28f, y + h * 0.45f), new PointF(x + w * 0.72f, y + h * 0.45f), new PointF(x + w * 0.5f, y + h * 0.95f) });
+                        break;
+                    case IconKind.Bank:
+                        g.FillPolygon(b, new PointF[] { new PointF(x + w * 0.5f, y + h * 0.05f), new PointF(x + w * 0.95f, y + h * 0.35f), new PointF(x + w * 0.05f, y + h * 0.35f) });
+                        g.FillRectangle(b, x + w * 0.15f, y + h * 0.4f, w * 0.14f, h * 0.4f);
+                        g.FillRectangle(b, x + w * 0.43f, y + h * 0.4f, w * 0.14f, h * 0.4f);
+                        g.FillRectangle(b, x + w * 0.71f, y + h * 0.4f, w * 0.14f, h * 0.4f);
+                        g.FillRectangle(b, x + w * 0.08f, y + h * 0.85f, w * 0.84f, h * 0.1f);
+                        break;
+                    case IconKind.Person:
+                        g.FillEllipse(b, x + w * 0.3f, y + h * 0.08f, w * 0.4f, h * 0.4f);
+                        g.FillEllipse(b, x + w * 0.15f, y + h * 0.5f, w * 0.7f, h * 0.5f);
+                        break;
+                    case IconKind.Box:
+                        g.FillRectangle(b, x + w * 0.12f, y + h * 0.3f, w * 0.76f, h * 0.6f);
+                        g.FillRectangle(b, x + w * 0.06f, y + h * 0.12f, w * 0.88f, h * 0.16f);
+                        break;
+                    case IconKind.Tree:
+                        g.FillRectangle(b, x + w * 0.44f, y + h * 0.5f, w * 0.12f, h * 0.45f);
+                        g.FillEllipse(b, x + w * 0.28f, y + h * 0.05f, w * 0.44f, h * 0.44f);
+                        g.FillEllipse(b, x + w * 0.08f, y + h * 0.3f, w * 0.36f, h * 0.36f);
+                        g.FillEllipse(b, x + w * 0.56f, y + h * 0.3f, w * 0.36f, h * 0.36f);
+                        break;
+                    case IconKind.Flag:
+                        g.DrawLine(p, x + w * 0.25f, y + h * 0.05f, x + w * 0.25f, y + h * 0.95f);
+                        g.FillPolygon(b, new PointF[] { new PointF(x + w * 0.25f, y + h * 0.08f), new PointF(x + w * 0.9f, y + h * 0.25f), new PointF(x + w * 0.25f, y + h * 0.45f) });
+                        break;
+                    case IconKind.Link:
+                        g.DrawEllipse(p, x + w * 0.08f, y + h * 0.3f, w * 0.5f, h * 0.4f);
+                        g.DrawEllipse(p, x + w * 0.42f, y + h * 0.3f, w * 0.5f, h * 0.4f);
+                        break;
+                    case IconKind.List:
+                        g.DrawRectangle(p, x + w * 0.15f, y + h * 0.08f, w * 0.7f, h * 0.84f);
+                        g.DrawLine(p, x + w * 0.28f, y + h * 0.3f, x + w * 0.72f, y + h * 0.3f);
+                        g.DrawLine(p, x + w * 0.28f, y + h * 0.5f, x + w * 0.72f, y + h * 0.5f);
+                        g.DrawLine(p, x + w * 0.28f, y + h * 0.7f, x + w * 0.72f, y + h * 0.7f);
+                        break;
+                    case IconKind.Trophy:
+                        g.FillRectangle(b, x + w * 0.25f, y + h * 0.1f, w * 0.5f, h * 0.4f);
+                        g.FillRectangle(b, x + w * 0.42f, y + h * 0.5f, w * 0.16f, h * 0.25f);
+                        g.FillRectangle(b, x + w * 0.28f, y + h * 0.78f, w * 0.44f, h * 0.14f);
+                        g.DrawArc(p, x + w * 0.05f, y + h * 0.12f, w * 0.3f, h * 0.3f, 90, 180);
+                        g.DrawArc(p, x + w * 0.65f, y + h * 0.12f, w * 0.3f, h * 0.3f, 270, 180);
+                        break;
+                    case IconKind.Broom:
+                        g.DrawLine(p, x + w * 0.7f, y + h * 0.05f, x + w * 0.4f, y + h * 0.55f);
+                        g.FillPolygon(b, new PointF[] { new PointF(x + w * 0.25f, y + h * 0.5f), new PointF(x + w * 0.55f, y + h * 0.6f), new PointF(x + w * 0.45f, y + h * 0.95f), new PointF(x + w * 0.1f, y + h * 0.8f) });
+                        break;
+                    case IconKind.Cross:
+                        g.FillRectangle(b, x + w * 0.38f, y + h * 0.1f, w * 0.24f, h * 0.8f);
+                        g.FillRectangle(b, x + w * 0.1f, y + h * 0.38f, w * 0.8f, h * 0.24f);
+                        break;
+                    case IconKind.Tag:
+                        g.FillPolygon(b, new PointF[] { new PointF(x + w * 0.1f, y + h * 0.1f), new PointF(x + w * 0.6f, y + h * 0.1f), new PointF(x + w * 0.9f, y + h * 0.5f), new PointF(x + w * 0.6f, y + h * 0.9f), new PointF(x + w * 0.1f, y + h * 0.9f) });
+                        using (SolidBrush hb = new SolidBrush(Color.FromArgb(120, 0, 0, 0)))
+                            g.FillEllipse(hb, x + w * 0.2f, y + h * 0.4f, w * 0.18f, h * 0.18f);
+                        break;
+                    case IconKind.Tags:
+                        g.FillPolygon(b, new PointF[] { new PointF(x + w * 0.05f, y + h * 0.2f), new PointF(x + w * 0.5f, y + h * 0.2f), new PointF(x + w * 0.75f, y + h * 0.5f), new PointF(x + w * 0.5f, y + h * 0.8f), new PointF(x + w * 0.05f, y + h * 0.8f) });
+                        g.DrawPolygon(p, new PointF[] { new PointF(x + w * 0.3f, y + h * 0.05f), new PointF(x + w * 0.75f, y + h * 0.05f), new PointF(x + w * 0.95f, y + h * 0.35f), new PointF(x + w * 0.75f, y + h * 0.6f) });
+                        break;
+                    case IconKind.Expand:
+                        g.DrawLine(p, x + w * 0.1f, y + h * 0.35f, x + w * 0.1f, y + h * 0.1f);
+                        g.DrawLine(p, x + w * 0.1f, y + h * 0.1f, x + w * 0.35f, y + h * 0.1f);
+                        g.DrawLine(p, x + w * 0.9f, y + h * 0.65f, x + w * 0.9f, y + h * 0.9f);
+                        g.DrawLine(p, x + w * 0.9f, y + h * 0.9f, x + w * 0.65f, y + h * 0.9f);
+                        g.DrawLine(p, x + w * 0.1f, y + h * 0.1f, x + w * 0.9f, y + h * 0.9f);
+                        break;
+                    case IconKind.Gear:
+                        g.FillEllipse(b, x + w * 0.25f, y + h * 0.25f, w * 0.5f, h * 0.5f);
+                        for (int i = 0; i < 8; i++)
+                        {
+                            double a = i * Math.PI / 4;
+                            float cx = x + w / 2 + (float)Math.Cos(a) * w * 0.4f;
+                            float cy = y + h / 2 + (float)Math.Sin(a) * h * 0.4f;
+                            g.FillRectangle(b, cx - w * 0.08f, cy - h * 0.08f, w * 0.16f, h * 0.16f);
+                        }
+                        using (SolidBrush hb = new SolidBrush(Color.FromArgb(140, 0, 0, 0)))
+                            g.FillEllipse(hb, x + w * 0.38f, y + h * 0.38f, w * 0.24f, h * 0.24f);
+                        break;
+                    case IconKind.Shield:
+                        g.FillPolygon(b, new PointF[] { new PointF(x + w * 0.5f, y + h * 0.05f), new PointF(x + w * 0.9f, y + h * 0.2f), new PointF(x + w * 0.9f, y + h * 0.55f), new PointF(x + w * 0.5f, y + h * 0.95f), new PointF(x + w * 0.1f, y + h * 0.55f), new PointF(x + w * 0.1f, y + h * 0.2f) });
+                        break;
+                    case IconKind.Virus:
+                        g.FillEllipse(b, x + w * 0.25f, y + h * 0.25f, w * 0.5f, h * 0.5f);
+                        for (int i = 0; i < 8; i++)
+                        {
+                            double a = i * Math.PI / 4;
+                            g.DrawLine(p, x + w / 2 + (float)Math.Cos(a) * w * 0.25f, y + h / 2 + (float)Math.Sin(a) * h * 0.25f,
+                                x + w / 2 + (float)Math.Cos(a) * w * 0.45f, y + h / 2 + (float)Math.Sin(a) * h * 0.45f);
+                        }
+                        break;
+                    case IconKind.Sun:
+                        g.FillEllipse(b, x + w * 0.3f, y + h * 0.3f, w * 0.4f, h * 0.4f);
+                        for (int i = 0; i < 8; i++)
+                        {
+                            double a = i * Math.PI / 4;
+                            g.DrawLine(p, x + w / 2 + (float)Math.Cos(a) * w * 0.3f, y + h / 2 + (float)Math.Sin(a) * h * 0.3f,
+                                x + w / 2 + (float)Math.Cos(a) * w * 0.48f, y + h / 2 + (float)Math.Sin(a) * h * 0.48f);
+                        }
+                        break;
+                    case IconKind.Scale:
+                        g.DrawLine(p, x + w * 0.5f, y + h * 0.1f, x + w * 0.5f, y + h * 0.8f);
+                        g.DrawLine(p, x + w * 0.15f, y + h * 0.25f, x + w * 0.85f, y + h * 0.25f);
+                        g.DrawArc(p, x + w * 0.05f, y + h * 0.25f, w * 0.3f, h * 0.35f, 0, 180);
+                        g.DrawArc(p, x + w * 0.65f, y + h * 0.25f, w * 0.3f, h * 0.35f, 0, 180);
+                        g.FillRectangle(b, x + w * 0.3f, y + h * 0.82f, w * 0.4f, h * 0.12f);
+                        break;
+                }
+            }
+            if (aa) g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.Default;
+        }
+
+        private static PointF[] StarPts(float cx, float cy, float rx, float ry)
+        {
+            PointF[] pts = new PointF[10];
+            for (int i = 0; i < 10; i++)
+            {
+                double a = -Math.PI / 2 + i * Math.PI / 5;
+                float rr = i % 2 == 0 ? 1f : 0.45f;
+                pts[i] = new PointF(cx + (float)Math.Cos(a) * rx * rr, cy + (float)Math.Sin(a) * ry * rr);
+            }
+            return pts;
+        }
+
+        // 卡通猪脸：品种色画头，耳朵+鼻子+眼睛，病猪加红晕
+        public static void DrawPigFace(Graphics g, Rectangle r, Color tint, bool sick)
+        {
+            bool aa = g.SmoothingMode != System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            if (aa) g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            float x = r.X, y = r.Y, w = r.Width, h = r.Height;
+            using (SolidBrush b = new SolidBrush(tint))
+            {
+                g.FillPolygon(b, new PointF[] { new PointF(x + w * 0.12f, y + h * 0.3f), new PointF(x + w * 0.3f, y + h * 0.02f), new PointF(x + w * 0.42f, y + h * 0.3f) });
+                g.FillPolygon(b, new PointF[] { new PointF(x + w * 0.58f, y + h * 0.3f), new PointF(x + w * 0.7f, y + h * 0.02f), new PointF(x + w * 0.88f, y + h * 0.3f) });
+                g.FillEllipse(b, x + w * 0.08f, y + h * 0.18f, w * 0.84f, h * 0.78f);
+            }
+            using (SolidBrush sn = new SolidBrush(DashboardPalette.Blend(tint, Color.Black, 0.25)))
+                g.FillEllipse(sn, x + w * 0.32f, y + h * 0.5f, w * 0.36f, h * 0.3f);
+            using (SolidBrush nb = new SolidBrush(Color.FromArgb(150, 0, 0, 0)))
+            {
+                g.FillEllipse(nb, x + w * 0.4f, y + h * 0.6f, w * 0.07f, h * 0.1f);
+                g.FillEllipse(nb, x + w * 0.53f, y + h * 0.6f, w * 0.07f, h * 0.1f);
+                g.FillEllipse(nb, x + w * 0.26f, y + h * 0.38f, w * 0.08f, h * 0.1f);
+                g.FillEllipse(nb, x + w * 0.66f, y + h * 0.38f, w * 0.08f, h * 0.1f);
+            }
+            if (sick)
+                using (SolidBrush sb = new SolidBrush(Color.FromArgb(160, 200, 70, 60)))
+                    g.FillEllipse(sb, x + w * 0.7f, y + h * 0.2f, w * 0.26f, h * 0.26f);
+            if (aa) g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.Default;
+        }
+    }
+
     public class BarPanel : Control
     {
         public double Value;
@@ -187,6 +407,7 @@ namespace PigTycoon
         public Label Delta;
         public SparkPanel Spark;
         public Color AccentColor = DashboardPalette.Positive;
+        public IconKind Icon = IconKind.None;
 
         public KpiCard(string caption)
         {
@@ -202,7 +423,7 @@ namespace PigTycoon
             Cap.AutoEllipsis = true;
             Cap.Dock = DockStyle.Top;
             Cap.Height = 20;
-            Cap.Padding = new Padding(12, 5, 8, 0);
+            Cap.Padding = new Padding(32, 5, 8, 0);
             Val = new Label();
             Val.Text = "-";
             Val.ForeColor = DashboardPalette.Text;
@@ -242,6 +463,7 @@ namespace PigTycoon
                 e.Graphics.FillRectangle(b, new Rectangle(0, 0, 4, Height));
             using (Pen p = new Pen(DashboardPalette.Blend(DashboardPalette.Border, accent, 0.30)))
                 e.Graphics.DrawRectangle(p, new Rectangle(0, 0, Width - 1, Height - 1));
+            IconPainter.Draw(e.Graphics, Icon, new Rectangle(10, 6, 16, 16), accent);
         }
     }
 
@@ -253,6 +475,7 @@ namespace PigTycoon
         private bool hovering;
         private bool pressed;
         public bool LeftAlignSingle;
+        public IconKind Icon = IconKind.None;
         private readonly Font titleFont = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
         private readonly Font detailFont = new Font("Microsoft YaHei UI", 8f, FontStyle.Regular);
 
@@ -323,10 +546,13 @@ namespace PigTycoon
                 e.Graphics.DrawRectangle(edge, new Rectangle(0, 0, Width - 1, Height - 1));
 
             Color titleColor = Enabled ? ForeColor : DashboardPalette.Blend(ForeColor, BackColor, 0.55);
+            if (Icon != IconKind.None)
+                IconPainter.Draw(e.Graphics, Icon, new Rectangle(10, (Height - 16) / 2, 16, 16), accent);
+            int tx = Icon != IconKind.None ? 34 : 16;
             if (!string.IsNullOrEmpty(Description))
             {
-                Rectangle titleRect = new Rectangle(16, 4, Width - 24, 21);
-                Rectangle detailRect = new Rectangle(16, 25, Width - 24, Height - 27);
+                Rectangle titleRect = new Rectangle(tx, 4, Width - tx - 8, 21);
+                Rectangle detailRect = new Rectangle(tx, 25, Width - tx - 8, Height - 27);
                 TextRenderer.DrawText(e.Graphics, Text, titleFont, titleRect, titleColor,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
                 TextRenderer.DrawText(e.Graphics, Description, detailFont, detailRect,
@@ -335,7 +561,8 @@ namespace PigTycoon
             }
             else
             {
-                Rectangle textRect = new Rectangle(LeftAlignSingle ? 14 : 8, 0, Width - (LeftAlignSingle ? 20 : 12), Height);
+                int sx = LeftAlignSingle ? (Icon != IconKind.None ? 34 : 14) : 8;
+                Rectangle textRect = new Rectangle(sx, 0, Width - sx - 6, Height);
                 TextRenderer.DrawText(e.Graphics, Text, Font, textRect, titleColor,
                     (LeftAlignSingle ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter) | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
             }
@@ -437,6 +664,11 @@ namespace PigTycoon
                     int idx = firstLine + i;
                     if (idx >= items.Count) break;
                     layout.Y = y;
+                    IconKind ik = TagIcon(items[idx].Text);
+                    layout.X = ik == IconKind.None ? 2 : 20;
+                    layout.Width = Width - 8 - (layout.X - 2);
+                    if (ik != IconKind.None)
+                        IconPainter.Draw(gfx, ik, new Rectangle(3, y + 3, 13, 13), items[idx].Tint);
                     using (SolidBrush br = new SolidBrush(items[idx].Tint))
                     {
                         gfx.DrawString(items[idx].Text, Font, br, layout, sf);
@@ -456,6 +688,27 @@ namespace PigTycoon
                 using (SolidBrush th = new SolidBrush(Color.FromArgb(64, 78, 66)))
                     gfx.FillRectangle(th, new Rectangle(Width - 6, 2 + pos, 4, thumbH));
             }
+        }
+
+        // 日志标签 → 小图标（v2.8 方案A美术语言）
+        private static IconKind TagIcon(string t)
+        {
+            if (t == null) return IconKind.None;
+            if (t.Contains("【防疫】")) return IconKind.Shield;
+            if (t.Contains("【成就】")) return IconKind.Trophy;
+            if (t.Contains("【疫情】")) return IconKind.Virus;
+            if (t.Contains("【环保】")) return IconKind.Leaf;
+            if (t.Contains("【生意】")) return IconKind.Coin;
+            if (t.Contains("【金融】")) return IconKind.Bank;
+            if (t.Contains("【雇工】")) return IconKind.Person;
+            if (t.Contains("【加工】")) return IconKind.Box;
+            if (t.Contains("【育种】")) return IconKind.Heart;
+            if (t.Contains("【关系】")) return IconKind.Link;
+            if (t.Contains("【对手】")) return IconKind.Flag;
+            if (t.Contains("【年报】")) return IconKind.List;
+            if (t.Contains("【剧情】")) return IconKind.Card;
+            if (t.Contains("【挑战】")) return IconKind.Flag;
+            return IconKind.None;
         }
 
         protected override void OnMouseDown(MouseEventArgs e)
@@ -626,6 +879,8 @@ namespace PigTycoon
                     e.Graphics.DrawLine(line, 0, header.Height - 1, header.Width, header.Height - 1);
                 using (SolidBrush accent = new SolidBrush(DashboardPalette.Positive))
                     e.Graphics.FillRectangle(accent, new Rectangle(0, header.Height - 3, 150, 2));
+                IconPainter.DrawPigFace(e.Graphics, new Rectangle(140, 12, 26, 24), Color.FromArgb(240, 160, 170), false);
+                IconPainter.Draw(e.Graphics, IconKind.Leaf, new Rectangle(170, 18, 14, 14), DashboardPalette.Positive);
             });
 
             // v2.7 方案B：标题栏之下加一条 KPI 大卡横条（现金/存栏/今日净利/猪价/季节）
@@ -847,6 +1102,38 @@ namespace PigTycoon
             return b;
         }
 
+        // 文案 → 矢量图标 的统一映射（导航与日常操作共用）
+        private static IconKind IconFor(string text)
+        {
+            switch (text)
+            {
+                case "收猪": case "买仔猪": return IconKind.Pig;
+                case "防疫": return IconKind.Syringe;
+                case "配种": return IconKind.Heart;
+                case "事件卡": return IconKind.Card;
+                case "生意": return IconKind.Coin;
+                case "选址": return IconKind.Map;
+                case "环保": return IconKind.Leaf;
+                case "金融": return IconKind.Bank;
+                case "雇工": return IconKind.Person;
+                case "加工": return IconKind.Box;
+                case "系谱": return IconKind.Tree;
+                case "对手": case "农场阶段": return IconKind.Flag;
+                case "关系": return IconKind.Link;
+                case "日报": return IconKind.List;
+                case "成就": return IconKind.Trophy;
+                case "投喂全栏": case "购买饲料": return IconKind.Feed;
+                case "冲洗猪圈": return IconKind.Broom;
+                case "请兽医": return IconKind.Cross;
+                case "卖出选中": return IconKind.Tag;
+                case "一键出栏": return IconKind.Tags;
+                case "扩建猪圈": return IconKind.Expand;
+                case "设施升级": return IconKind.Gear;
+                case "经营报表": return IconKind.Chart;
+                default: return IconKind.None;
+            }
+        }
+
         // v2.7 方案B：左侧垂直分组导航（15 入口，功能与旧三行网格完全一致）
         private void BuildNavRail(FlowLayoutPanel host)
         {
@@ -910,6 +1197,7 @@ namespace PigTycoon
             b.Text = text;
             b.Tag = "nav";
             b.LeftAlignSingle = true;
+            b.Icon = IconFor(text);
             b.Width = 250;
             b.Height = 30;
             b.Margin = new Padding(0, 0, 0, 2);
@@ -951,6 +1239,11 @@ namespace PigTycoon
             kSeason = new KpiCard("季节 / 年份");
             kSeason.AccentColor = Color.FromArgb(150, 200, 160);
             kSeason.Spark.LineColor = Color.FromArgb(150, 200, 160);
+            kMoney.Icon = IconKind.Money;
+            kHerd.Icon = IconKind.Pig;
+            kNet.Icon = IconKind.Scale;
+            kPrice.Icon = IconKind.Chart;
+            kSeason.Icon = IconKind.Leaf;
 
             KpiCard[] ks = new KpiCard[] { kMoney, kHerd, kNet, kPrice, kSeason };
             for (int i = 0; i < ks.Length; i++)
@@ -1147,6 +1440,7 @@ namespace PigTycoon
             ActionButton b = new ActionButton();
             b.Text = title;
             b.Description = desc;
+            b.Icon = IconFor(title);
             b.Width = 248;
             b.Height = 44;
             b.Margin = new Padding(0, 0, 0, 3);
@@ -1692,22 +1986,18 @@ namespace PigTycoon
 
             if (e.ColumnIndex == 0)
             {
-                // 名字列里放一头猪：品种色画身子，黑白花猪就多描一只耳朵
+                // v2.8 名字列换卡通猪脸头像：自绘背景+头像+文字并 Handled，避免被默认底色盖住
+                e.Paint(e.CellBounds, DataGridViewPaintParts.Background | DataGridViewPaintParts.Border);
                 Color tint = p.Info.Tint;
                 int cy = e.CellBounds.Top + e.CellBounds.Height / 2;
-                int bx = e.CellBounds.Left + 7;
-                Rectangle body = new Rectangle(bx, cy - 5, 15, 10);
-                using (SolidBrush b = new SolidBrush(tint))
-                    e.Graphics.FillEllipse(b, body);
-                if (p.Sick)
-                {
-                    using (SolidBrush b = new SolidBrush(Color.FromArgb(200, 70, 60)))
-                        e.Graphics.FillEllipse(b, bx + 10, cy - 2, 3, 3);
-                }
-                using (SolidBrush b = new SolidBrush(Color.FromArgb(90, 0, 0, 0)))
-                    e.Graphics.FillEllipse(b, bx + 11, cy - 3, 4, 4);
-                using (Pen pen = new Pen(Color.FromArgb(120, 0, 0, 0)))
-                    e.Graphics.DrawEllipse(pen, body);
+                int bx = e.CellBounds.Left + 6;
+                IconPainter.DrawPigFace(e.Graphics, new Rectangle(bx, cy - 9, 20, 18), tint, p.Sick);
+                bool sel0 = (e.State & DataGridViewElementStates.Selected) != 0;
+                Color tc0 = sel0 ? e.CellStyle.SelectionForeColor : e.CellStyle.ForeColor;
+                Rectangle tr0 = new Rectangle(e.CellBounds.X + 30, e.CellBounds.Y + 1, e.CellBounds.Width - 36, e.CellBounds.Height - 2);
+                TextRenderer.DrawText(e.Graphics, e.Value == null ? "" : e.Value.ToString().TrimStart(), e.CellStyle.Font, tr0, tc0,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                e.Handled = true;
                 return;
             }
 
