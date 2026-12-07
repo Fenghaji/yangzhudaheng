@@ -369,6 +369,11 @@ namespace PigTycoon
 
             m.Items.Add(new ToolStripSeparator());
 
+            ToolStripMenuItem challenge = new ToolStripMenuItem("挑战开局（肉鸽）");
+            challenge.ForeColor = Color.FromArgb(240, 190, 90);
+            challenge.Click += new EventHandler(delegate(object s, EventArgs e) { StartChallengeGame(); });
+            m.Items.Add(challenge);
+
             ToolStripMenuItem restart = new ToolStripMenuItem("重新开始（清空存档）");
             restart.ForeColor = Color.FromArgb(230, 120, 110);
             restart.Click += new EventHandler(delegate(object s, EventArgs e) { ResetGame(); });
@@ -396,6 +401,44 @@ namespace PigTycoon
             afterLocked = true;   // 重建期间挡掉对话框回调，免得刷到半截状态
             g = new GameState();
             g.AddLog("牧场重新开张，一切从头开始。");
+            lastLogCount = 0;
+            lastSig = "";
+            log.ClearLog();
+            paused = false;
+            btnPause.Text = "暂停";
+            SetSpeed(1.0);
+            DoSave(false);
+            RefreshAll();
+            FlushLog();
+            afterLocked = false;
+        }
+
+        private void OpenRival()
+        {
+            using (RivalDialog d = new RivalDialog(g, After()))
+            {
+                d.ShowDialog(this);
+            }
+            RefreshAll();
+            FlushLog();
+        }
+
+        // 肉鸽挑战：重开一局并随机 3 特质，破产即终局
+        private void StartChallengeGame()
+        {
+            DialogResult r = MessageBox.Show(this,
+                "挑战开局会清空当前进度，随机抽 3 个特质（有好有坏），\r\n现金归零、无猪无料还欠银行时这一局就结束。\r\n\r\n确定要开始吗？旧存档会备份为 .old 文件。",
+                "挑战开局", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning);
+            if (r != DialogResult.OK) return;
+
+            string path = SaveSystem.SavePath();
+            if (File.Exists(path))
+            {
+                try { File.Copy(path, path + ".old", true); } catch { }
+            }
+            afterLocked = true;
+            g = new GameState();
+            g.StartChallenge();
             lastLogCount = 0;
             lastSig = "";
             log.ClearLog();

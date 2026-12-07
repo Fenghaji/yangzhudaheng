@@ -1726,6 +1726,103 @@ namespace PigTycoon
         }
     }
 
+    public class RivalDialog : DarkDialog
+    {
+        private Label lblPrice, lblContest, lblAnnual, lblChallenge;
+        private Label[] lblRival = new Label[3];
+        private System.Windows.Forms.Timer tick;
+
+        public RivalDialog(GameState g, Action after)
+            : base(g, after, "对手 · 年报 / 猪王大赛", 780, 700)
+        {
+            lblPrice = Line("", 9.5f, Color.FromArgb(242, 193, 78), true);
+            Body.Controls.Add(lblPrice);
+
+            for (int i = 0; i < 3; i++)
+            {
+                Panel c = Card(64);
+                lblRival[i] = Put(c, "", 20, 10, 9.5f, Color.FromArgb(214, 226, 214), false);
+                lblRival[i].Height = 44;
+                Body.Controls.Add(c);
+            }
+
+            Panel contest = Card(96);
+            Put(contest, "猪王大赛（每年一届，按出栏·净利·声誉评分）", 20, 8, 10f, Color.FromArgb(232, 240, 228), true);
+            lblContest = Put(contest, "", 20, 32, 9f, Color.FromArgb(200, 214, 200), false);
+            lblContest.Height = 56;
+            Body.Controls.Add(contest);
+
+            Panel annual = Card(200);
+            Put(annual, "历年年报", 20, 8, 10f, Color.FromArgb(232, 240, 228), true);
+            lblAnnual = Put(annual, "", 20, 32, 9f, Color.FromArgb(200, 214, 200), false);
+            lblAnnual.Height = 160;
+            Body.Controls.Add(annual);
+
+            Panel chal = Card(96);
+            Put(chal, "挑战开局", 20, 8, 10f, Color.FromArgb(232, 240, 228), true);
+            lblChallenge = Put(chal, "", 20, 32, 9f, Color.FromArgb(200, 214, 200), false);
+            lblChallenge.Height = 56;
+            Body.Controls.Add(chal);
+
+            FootButton("关闭", delegate { Close(); });
+
+            tick = new System.Windows.Forms.Timer();
+            tick.Interval = 1000;
+            tick.Tick += new EventHandler(delegate(object s, EventArgs e) { RefreshInfo(); });
+            FormClosed += new FormClosedEventHandler(delegate(object s, FormClosedEventArgs e)
+            {
+                if (tick != null) { tick.Stop(); tick.Dispose(); tick = null; }
+            });
+            RefreshInfo();
+            tick.Start();
+        }
+
+        private void RefreshInfo()
+        {
+            if (G == null) return;
+            double mul = G.RivalPriceMul;
+            lblPrice.Text = "对手总存栏 " + G.RivalHerdTotal.ToString("0") + " 头（基准 " + Cfg.RivalBaseHerd.ToString("0") + "）· 本地猪价影响 ×" + mul.ToString("0.000");
+            for (int i = 0; i < 3 && i < G.Rivals.Count; i++)
+            {
+                Rival r = G.Rivals[i];
+                string sn = r.Strategy >= 0 && r.Strategy < Cfg.RivalStrategyName.Length ? Cfg.RivalStrategyName[r.Strategy] : "?";
+                lblRival[i].Text = r.Name + "  ·  " + sn + "  ·  存栏 " + r.Herd.ToString("0") + " 头  ·  声誉 " + r.Rep.ToString("0") +
+                    "\r\n上届评分 " + r.LastScore.ToString("0") + "（激进爱扩栏、稳健跟行情、保守慢半拍）";
+            }
+            string ct = "夺冠 " + G.ContestWins + " 次";
+            if (G.YearReports.Count > 0)
+            {
+                AnnualReport last = G.YearReports[G.YearReports.Count - 1];
+                ct += "  ·  上届第 " + (last.Rank + 1) + " 名，奖金 " + Cfg.Money(last.Prize);
+            }
+            ct += "\r\n评分 = 出栏×50 + 净利×0.02 + 声誉×2；对手按存栏×策略×30 + 声誉×2 计。";
+            lblContest.Text = ct;
+
+            string an = "";
+            int from = G.YearReports.Count - 6; if (from < 0) from = 0;
+            for (int i = from; i < G.YearReports.Count; i++)
+            {
+                AnnualReport a = G.YearReports[i];
+                an += "第" + a.Year + "年  收" + Cfg.Money(a.Income) + "  支" + Cfg.Money(a.Expense) +
+                    "  净利" + Cfg.Money(a.Profit) + "  出栏" + a.Sold + "  第" + (a.Rank + 1) + "名\r\n";
+            }
+            double yIn = G.LifeIncome - G.YearStartIncome, yEx = G.LifeExpense - G.YearStartExpense;
+            an += "今年（第" + G.YearNumber + "年）进度：收" + Cfg.Money(yIn) + "  支" + Cfg.Money(yEx) +
+                "  出栏" + (G.TotalSold - G.YearStartSold) + "  出生" + (G.TotalBorn - G.YearStartBorn) + "  死亡" + (G.TotalDied - G.YearStartDied);
+            lblAnnual.Text = an;
+
+            if (G.ChallengeMode)
+            {
+                string t = G.ChallengeOver ? "【已终局】" : "【进行中】";
+                t += " 特质：";
+                for (int i = 0; i < G.Traits.Count; i++)
+                    t += (i > 0 ? "、" : "") + G.Traits[i] + "（" + G.TraitDesc(G.Traits[i]) + "）";
+                lblChallenge.Text = t;
+            }
+            else lblChallenge.Text = "普通经营。菜单里可选「挑战开局（肉鸽）」：随机 3 特质，破产即终局。";
+        }
+    }
+
     public class EventCardDialog : DarkDialog
     {
         private Panel card;

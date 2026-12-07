@@ -76,6 +76,10 @@ namespace PigTycoon
             TestProcessSave();
             TestBreeding2();
             TestBreedingSave();
+            TestRivals();
+            TestAnnual();
+            TestChallenge();
+            TestRivalSave();
 
             sb.AppendLine();
             sb.AppendLine("==================================");
@@ -1813,7 +1817,7 @@ namespace PigTycoon
         {
             Section("成就");
             GameState g = new GameState();
-            Check("成就数量为 27", Cfg.Achievements.Length == 27, Cfg.Achievements.Length.ToString());
+            Check("成就数量为 29", Cfg.Achievements.Length == 29, Cfg.Achievements.Length.ToString());
             Check("开局没有成就", g.AchCount == 0, g.AchCount.ToString());
             Check("成就 id 唯一", UniqueAchIds(), null);
 
@@ -2206,8 +2210,9 @@ namespace PigTycoon
             Check("工龄 +1", w.Staff[0].DaysWorked == 1, w.Staff[0].DaysWorked.ToString());
             Check("欠薪归零", w.Staff[0].UnpaidDays == 0, null);
 
-            // 欠薪三天走人
-            GameState u = CalmGame();
+            // 欠薪三天走人（固定种子：这是确定性断言，不该随全局种子漂移）
+            GameState u = new GameState(20240601);
+            u.CardChance = 0; u.Security = 3;
             u.Money = 500;
             u.HireStaff(0, 1);   // 签约费花光
             u.Advance(1440 * 3, true);
@@ -2523,6 +2528,146 @@ namespace PigTycoon
             System.IO.File.WriteAllText(old, "=== 养猪大亨 存档 v1.9 ===\r\n金币=6000\r\n[猪栏]\r\n[猪栏结束]\r\n=== 存档结束 ===\r\n");
             GameState o = SaveSystem.Load(old, out off, out err);
             Check("旧档无品系无系谱", o != null && o.LineDone.Count == 0 && o.Studbook.Count == 0, err);
+        }
+
+        static void TestRivals()
+        {
+            Section("对手猪场");
+            GameState g = CalmGame();
+            Check("开局三家对手", g.Rivals.Count == 3, g.Rivals.Count.ToString());
+            Check("对手策略各异", g.Rivals[0].Strategy == 0 && g.Rivals[1].Strategy == 1 && g.Rivals[2].Strategy == 2, null);
+            Check("基准总存栏 90", Math.Abs(g.RivalHerdTotal - 90) < 0.01, g.RivalHerdTotal.ToString("0"));
+            Check("基准价影响为 1", Math.Abs(g.RivalPriceMul - 1.0) < 0.0001, g.RivalPriceMul.ToString("0.000"));
+            // 对手爆栏压价、空栏抬价，且封顶 ±8%
+            for (int i = 0; i < 3; i++) g.Rivals[i].Herd = 200;
+            Check("对手爆栏压价封顶 0.92", Math.Abs(g.RivalPriceMul - 0.92) < 0.0001, g.RivalPriceMul.ToString("0.000"));
+            for (int i = 0; i < 3; i++) g.Rivals[i].Herd = 8;
+            Check("对手空栏抬价", g.RivalPriceMul > 1.0 && g.RivalPriceMul <= 1.08 && Math.Abs(g.RivalPriceMul - 1.0264) < 0.001, g.RivalPriceMul.ToString("0.000"));
+            // 售价入口确实吃到对手价影响
+            g.Money = 10000; g.BuyPig("土猪");
+            for (int i = 0; i < 3; i++) g.Rivals[i].Herd = 30;
+            double baseV = g.SellValue(g.Pigs[0]);
+            for (int i = 0; i < 3; i++) g.Rivals[i].Herd = 200;
+            double lowV = g.SellValue(g.Pigs[0]);
+            Check("对手压价传导到售价", lowV < baseV && Math.Abs(lowV / baseV - 0.92) < 0.001, (lowV / baseV).ToString("0.000"));
+            // 模拟一天：存栏落在合理区间
+            g.Advance(1440, true);
+            bool inRange = true;
+            for (int i = 0; i < 3; i++) if (g.Rivals[i].Herd < 8 || g.Rivals[i].Herd > 200) inRange = false;
+            Check("对手存栏区间守恒", inRange, null);
+        }
+
+        static void TestAnnual()
+        {
+            Section("年报与猪王大赛");
+            GameState g = new GameState(20240602);
+            g.CardChance = 0; g.Security = 3;
+            g.Money = 100000;
+            g.Earn(20000); g.Pay(6000);
+            g.TotalSold = 8; g.TotalBorn = 3; g.TotalDied = 1;
+            g.YearStartSold = 0; g.YearStartBorn = 0; g.YearStartDied = 0;
+            // 推到第 160 天末尾，再跨一天触发年结
+            g.Ticks = 159 * Cfg.MinutesPerDay + (Cfg.MinutesPerDay - 1);
+            g.LastYear = 1;
+            g.Advance(2, true);
+            Check("年结生成年报", g.YearReports.Count == 1, g.YearReports.Count.ToString());
+            Check("年份推进到 2", g.YearNumber == 2 && g.LastYear == 2, g.YearNumber.ToString());
+            if (g.YearReports.Count > 0)
+            {
+                AnnualReport a = g.YearReports[0];
+                Check("年报记的是第 1 年", a.Year == 1, a.Year.ToString());
+                Check("年报出栏取差值", a.Sold == 8, a.Sold.ToString());
+                Check("年报出生取差值", a.Born == 3 && a.Died == 1, null);
+                Check("年报收入含累计", a.Income >= 20000, a.Income.ToString("0"));
+                Check("大赛名次合法", a.Rank >= 0 && a.Rank <= 3, a.Rank.ToString());
+                Check("奖金与名次一致", Math.Abs(a.Prize - Cfg.ContestPrize[a.Rank]) < 0.01, a.Prize.ToString("0"));
+            }
+            // 终身收支累计
+            Check("终身收入累计", g.LifeIncome >= 20000, g.LifeIncome.ToString("0"));
+            Check("终身支出累计", g.LifeExpense >= 6000, g.LifeExpense.ToString("0"));
+        }
+
+        static void TestChallenge()
+        {
+            Section("肉鸽挑战开局");
+            GameState g = new GameState(20240603);
+            g.CardChance = 0; g.Security = 3;
+            g.StartChallenge();
+            Check("进入挑战模式", g.ChallengeMode && !g.ChallengeOver, null);
+            Check("抽到 3 个特质", g.Traits.Count == 3, g.Traits.Count.ToString());
+            Check("特质不重复", !HasDupes(g.Traits), null);
+            bool allValid = true, allDesc = true;
+            for (int i = 0; i < g.Traits.Count; i++)
+            {
+                bool found = false;
+                for (int j = 0; j < Cfg.TraitPool.Length; j++) if (Cfg.TraitPool[j] == g.Traits[i]) found = true;
+                if (!found) allValid = false;
+                if (g.TraitDesc(g.Traits[i]).Length == 0) allDesc = false;
+            }
+            Check("特质都在池里", allValid, null);
+            Check("特质都有说明", allDesc, null);
+            // 倍率口径
+            GameState m = CalmGame();
+            m.Traits.Add("饲料世家");
+            Check("饲料世家 ×0.90", Math.Abs(m.ChalFeedMul - 0.90) < 0.0001, m.ChalFeedMul.ToString("0.00"));
+            m.Traits.Add("料路不通");
+            Check("料路不通叠加 ×1.035", Math.Abs(m.ChalFeedMul - 0.90 * 1.15) < 0.0001, m.ChalFeedMul.ToString("0.000"));
+            m.Traits.Add("兽医世家");
+            Check("兽医世家发病 ×0.85", Math.Abs(m.ChalSickMul - 0.85) < 0.0001, null);
+            m.Traits.Add("名声受损");
+            Check("名声受损声誉 ×0.80", Math.Abs(m.ChalRepMul - 0.80) < 0.0001, null);
+            m.Traits.Add("起步负债");
+            Check("起步负债利率 ×2", Math.Abs(m.ChalLoanRateMul - 2.0) < 0.0001, null);
+            // 破产终局
+            GameState b = new GameState(20240604);
+            b.CardChance = 0; b.Security = 3;
+            b.ChallengeMode = true;
+            b.Money = 0; b.Feed = 0; b.ColdKg = 0; b.Pigs.Clear();
+            b.LoanPrincipal = 100;
+            b.Advance(1440, true);
+            Check("挑战破产终局", b.ChallengeOver, null);
+            // 非挑战模式不会误判终局
+            GameState n = CalmGame();
+            n.Money = 0; n.Feed = 0; n.Pigs.Clear(); n.LoanPrincipal = 100;
+            n.Advance(1440, true);
+            Check("普通模式不终局", !n.ChallengeOver, null);
+        }
+
+        static void TestRivalSave()
+        {
+            Section("对手年报存档往返");
+            GameState g = CalmGame();
+            g.ChallengeMode = true; g.ChallengeOver = true;
+            g.Traits.Add("饲料世家"); g.Traits.Add("祖传猪圈");
+            g.ContestWins = 2; g.LastYear = 3;
+            g.LifeIncome = 123456; g.LifeExpense = 65432;
+            g.YearStartIncome = 1000; g.YearStartSold = 7;
+            g.Rivals[0].Herd = 150; g.Rivals[1].Strategy = 2; g.Rivals[2].Rep = 40;
+            AnnualReport a = new AnnualReport();
+            a.Year = 2; a.Income = 50000; a.Expense = 30000; a.Profit = 20000;
+            a.Sold = 20; a.Born = 8; a.Died = 2; a.Rank = 0; a.Prize = 5000;
+            a.FeedCost = 1000; a.WageCost = 2000; a.InterestCost = 300; a.FineCost = 400; a.UpkeepCost = 500;
+            g.YearReports.Add(a);
+            string path = TestFile("rival.txt");
+            string err; double off;
+            Check("对手年报存档写入", SaveSystem.Save(g, path, out err), err);
+            GameState rr = SaveSystem.Load(path, out off, out err);
+            Check("对手年报存档读回", rr != null, err);
+            if (rr != null)
+            {
+                Check("挑战标志往返", rr.ChallengeMode && rr.ChallengeOver, null);
+                Check("特质往返", rr.Traits.Count == 2 && rr.HasTrait("祖传猪圈"), null);
+                Check("夺冠与年份往返", rr.ContestWins == 2 && rr.LastYear == 3, null);
+                Check("终身收支往返", Math.Abs(rr.LifeIncome - 123456) < 0.01 && Math.Abs(rr.LifeExpense - 65432) < 0.01, null);
+                Check("年度快照往返", Math.Abs(rr.YearStartIncome - 1000) < 0.01 && rr.YearStartSold == 7, null);
+                Check("对手存栏策略往返", Math.Abs(rr.Rivals[0].Herd - 150) < 0.01 && rr.Rivals[1].Strategy == 2 && Math.Abs(rr.Rivals[2].Rep - 40) < 0.01, null);
+                Check("年报往返", rr.YearReports.Count == 1 && rr.YearReports[0].Year == 2 && rr.YearReports[0].Rank == 0, null);
+                Check("年报成本明细往返", Math.Abs(rr.YearReports[0].FeedCost - 1000) < 0.01 && Math.Abs(rr.YearReports[0].UpkeepCost - 500) < 0.01, null);
+            }
+            string old = TestFile("rival_old.txt");
+            System.IO.File.WriteAllText(old, "=== 养猪大亨 存档 v1.9 ===\r\n金币=6000\r\n[猪栏]\r\n[猪栏结束]\r\n=== 存档结束 ===\r\n");
+            GameState o = SaveSystem.Load(old, out off, out err);
+            Check("旧档默认三家对手", o != null && o.Rivals.Count == 3 && !o.ChallengeMode && o.YearReports.Count == 0, err);
         }
 
         static bool UniqueAchIds()

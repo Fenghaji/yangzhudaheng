@@ -138,6 +138,15 @@ namespace PigTycoon
             e2r.Id = 990; e2r.Name = "老种公"; e2r.Breed = "杜洛克"; e2r.Male = true;
             e2r.G = 1.1; e2r.B = 1.05; e2r.M = 1.0; e2r.SireId = 0; e2r.ParentId = 0; e2r.Hybrid = 0;
             g1.Studbook[990] = e2r; g1.StudOrder.Add(990);
+            // v2.4 对手 / 年报 / 肉鸽
+            g1.Rivals[0].Herd = 120; g1.Rivals[1].Strategy = 2;
+            g1.ContestWins = 1; g1.LastYear = 2;
+            g1.LifeIncome = 90000; g1.LifeExpense = 40000;
+            AnnualReport e2a = new AnnualReport();
+            e2a.Year = 1; e2a.Income = 90000; e2a.Expense = 40000; e2a.Profit = 50000;
+            e2a.Sold = 30; e2a.Born = 10; e2a.Died = 2; e2a.Rank = 0; e2a.Prize = 5000;
+            e2a.FeedCost = 1000; e2a.WageCost = 2000; e2a.InterestCost = 300; e2a.FineCost = 0; e2a.UpkeepCost = 500;
+            g1.YearReports.Add(e2a);
 
             double priceBefore = g1.MarketPrice;
             int reportsBefore = g1.Reports.Count;
@@ -178,6 +187,9 @@ namespace PigTycoon
             C("存档含雇工段", txt.Contains("[雇工]"), null);
             C("存档含加工段", txt.Contains("[加工]"), null);
             C("存档含系谱段", txt.Contains("[系谱]"), null);
+            C("存档含对手段", txt.Contains("[对手]"), null);
+            C("存档含年报段", txt.Contains("[年报]"), null);
+            C("存档含挑战模式键", txt.Contains("挑战模式="), null);
 
             int pigsBefore = g1.Pigs.Count;
             string firstPig = g1.Pigs[0].Name;
@@ -228,6 +240,10 @@ namespace PigTycoon
             C("杂交与冷却被恢复", g2.Pigs.Count > 0 && g2.Pigs[0].Hybrid == 1 && Math.Abs(g2.Pigs[0].SemenCooldown - 2) < 0.01, null);
             C("品系被恢复", g2.HasLine("土猪") && g2.LineOf("白猪") == 3, null);
             C("系谱档案被恢复", g2.Studbook.ContainsKey(990) && g2.Studbook[990].Name == "老种公", null);
+            C("对手被恢复", g2.Rivals.Count == 3 && Math.Abs(g2.Rivals[0].Herd - 120) < 0.01 && g2.Rivals[1].Strategy == 2, g2.Rivals.Count + " 家");
+            C("年报被恢复", g2.YearReports.Count >= 1 && g2.YearReports[0].Rank == 0 && Math.Abs(g2.YearReports[0].Prize - 5000) < 0.01, g2.YearReports.Count + " 份");
+            C("夺冠与年份被恢复", g2.ContestWins == 1 && g2.LastYear == 2, g2.ContestWins + "/" + g2.LastYear);
+            C("终身收支被恢复", Math.Abs(g2.LifeIncome - 90000) < 0.01 && Math.Abs(g2.LifeExpense - 40000) < 0.01, g2.LifeIncome.ToString("0"));
             f2.Close(); f2.Dispose();
             Application.DoEvents();
 

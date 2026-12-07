@@ -75,6 +75,27 @@ namespace PigTycoon
         public int Hybrid;
     }
 
+    // 县里的对手猪场：抽象模拟，不养个体，只跟行情扩栏出栏
+    public class Rival
+    {
+        public string Name;
+        public double Herd;
+        public int Strategy;   // 0 激进 / 1 稳健 / 2 保守
+        public double Rep;
+        public double LastScore;
+    }
+
+    // 一年的经营总结
+    public class AnnualReport
+    {
+        public int Year;
+        public double Income, Expense, Profit;
+        public int Sold, Born, Died;
+        public int Rank;
+        public double Prize;
+        public double FeedCost, WageCost, InterestCost, FineCost, UpkeepCost;
+    }
+
     public class GameState
     {
         public double Ticks;
@@ -235,6 +256,19 @@ namespace PigTycoon
         public double SemenEarn;
         public int SemenCount;
 
+        // ---- v2.4 对手 / 年报 / 肉鸽 ----
+        public List<Rival> Rivals = new List<Rival>();
+        public List<AnnualReport> YearReports = new List<AnnualReport>();
+        public double LifeIncome, LifeExpense;       // 终身收支（年报取差值）
+        public double YearStartIncome, YearStartExpense;
+        public int YearStartSold, YearStartBorn, YearStartDied;
+        public double YearFeedCost, YearWageCost, YearInterestCost, YearFineCost, YearUpkeepCost;
+        public int LastYear = 1;
+        public int ContestWins;
+        public bool ChallengeMode;
+        public List<string> Traits = new List<string>();
+        public bool ChallengeOver;
+
         public int NextId;
         public List<Pig> Pigs;
         public List<string> Logs;
@@ -330,6 +364,15 @@ namespace PigTycoon
             LastSeason = 0;
             Staff = new List<Employee>();
             Batches = new List<ProcessBatch>();
+            for (int i = 0; i < 3; i++)
+            {
+                Rival rv = new Rival();
+                rv.Name = Cfg.RivalName[i];
+                rv.Herd = 30;
+                rv.Strategy = i;
+                rv.Rep = 20;
+                Rivals.Add(rv);
+            }
             FarmVisited.Add("plain");
             AchDone = new List<string>();
             AchNew = new List<string>();
@@ -414,7 +457,7 @@ namespace PigTycoon
         public bool StageMaxed { get { return Stage >= Cfg.StageName.Length - 1; } }
         public bool PenCapped { get { return PenLevel >= StageMaxPen; } }
         public double StageSellMul { get { return Cfg.StageSellMul[Stage]; } }
-        public double StageRepMul { get { return Cfg.StageRepMul[Stage] * (ManagerSkill > 0 ? Cfg.ManagerRepMul : 1.0); } }
+        public double StageRepMul { get { return Cfg.StageRepMul[Stage] * (ManagerSkill > 0 ? Cfg.ManagerRepMul : 1.0) * ChalRepMul; } }
         public double StageUpkeepMul { get { return Cfg.StageUpkeepMul[Stage]; } }
 
         public bool StageReady
@@ -471,6 +514,7 @@ namespace PigTycoon
             if (v <= 0) return;
             Money += v;
             dayIncome += v;
+            LifeIncome += v;
         }
 
         public void Pay(double v)
@@ -478,6 +522,7 @@ namespace PigTycoon
             if (v <= 0) return;
             Money -= v;
             dayExpense += v;
+            LifeExpense += v;
             if (Money < 0) Money = 0;
         }
 
@@ -618,7 +663,7 @@ namespace PigTycoon
 
         public double SellValue(Pig p)
         {
-            double v = p.MarketValue(Reputation, MeatMul * MarketPrice) * StageSellMul * OverweightMul(p.Weight, p.Info.TargetWeight) * FarmSellMul;
+            double v = p.MarketValue(Reputation, MeatMul * MarketPrice) * StageSellMul * OverweightMul(p.Weight, p.Info.TargetWeight) * FarmSellMul * RivalPriceMul;
             if (HasLine(p.Breed)) v *= Cfg.LineSellMul;
             return v;
         }
@@ -648,7 +693,7 @@ namespace PigTycoon
         {
             get
             {
-                double meat = Cfg.PricePerKgBase * (1.0 + Reputation * 0.005) * MarketPrice * StageSellMul * 1.35;
+                double meat = Cfg.PricePerKgBase * (1.0 + Reputation * 0.005) * MarketPrice * StageSellMul * 1.35 * RivalPriceMul;
                 return meat * (1.0 + 0.3 * SlaughterLv / Cfg.ColdPrice.Length) * Cfg.MeatKg;
             }
         }
@@ -785,7 +830,7 @@ namespace PigTycoon
         public double OfferRate(Offer o)
         {
             double mul = o.Contract ? 1.0 : (o.Mul * OfferDrift);
-            return Cfg.PricePerKgBase * (1.0 + Reputation * 0.005) * MarketPrice * mul * (1.0 + Cfg.ManagerOfferPerSkill * ManagerSkill);
+            return Cfg.PricePerKgBase * (1.0 + Reputation * 0.005) * MarketPrice * mul * (1.0 + Cfg.ManagerOfferPerSkill * ManagerSkill) * RivalPriceMul;
         }
 
         private void RefreshEligible()
@@ -1114,7 +1159,7 @@ namespace PigTycoon
         // 买料时按「行情价 × 事件倍率」结账
         public double FeedBuyPrice
         {
-            get { return FeedPrice * FeedMul * Farm.FeedMul; }
+            get { return FeedPrice * FeedMul * Farm.FeedMul * ChalFeedMul; }
         }
 
         // ---- 饲料原料：价格、解锁、配方 ----
@@ -1258,6 +1303,7 @@ namespace PigTycoon
             if (Money < cost) return "金币不足，买 " + kg.ToString("0") + " 公斤饲料需要 " + Cfg.Money(cost);
             if (Feed + kg > 9999) return "料仓放不下了";
             Pay(cost);
+            YearFeedCost += cost;
             Feed += kg;
             TotalBoughtFeed += kg;
             AddLog("购入饲料 " + kg.ToString("0") + " 公斤（单价 " + FeedBuyPrice.ToString("0.00") + "），花费 " + Cfg.Money(cost));
@@ -1432,11 +1478,12 @@ namespace PigTycoon
         private void WalkLoan()
         {
             if (LoanPrincipal <= 0) return;
-            double interest = LoanPrincipal * Cfg.LoanDailyRate;
+            double interest = LoanPrincipal * Cfg.LoanDailyRate * ChalLoanRateMul;
             LoanTotalInterest += interest;
             if (Money >= interest)
             {
                 Pay(interest);
+                YearInterestCost += interest;
                 LoanOverdueDays = 0;
             }
             else
@@ -1737,6 +1784,7 @@ namespace PigTycoon
             {
                 Pay(wage);
                 TotalWagePay += wage;
+                YearWageCost += wage;
                 for (int i = 0; i < Staff.Count; i++) { Staff[i].UnpaidDays = 0; Staff[i].DaysWorked++; }
             }
             else
@@ -1959,6 +2007,155 @@ namespace PigTycoon
             return null;
         }
 
+        // ================= v2.4 对手 / 年报 / 肉鸽 =================
+        public double RivalHerdTotal
+        {
+            get { double t = 0; for (int i = 0; i < Rivals.Count; i++) t += Rivals[i].Herd; return t; }
+        }
+
+        // 对手总存栏高于基准就压本地猪价，低于就抬价，封顶 ±8%
+        public double RivalPriceMul
+        {
+            get
+            {
+                double m = 1.0 - (RivalHerdTotal - Cfg.RivalBaseHerd) * Cfg.RivalPriceK;
+                double lo = 1.0 - Cfg.RivalPriceClamp, hi = 1.0 + Cfg.RivalPriceClamp;
+                if (m < lo) m = lo;
+                if (m > hi) m = hi;
+                return m;
+            }
+        }
+
+        private void WalkRivals()
+        {
+            for (int i = 0; i < Rivals.Count; i++)
+            {
+                Rival r = Rivals[i];
+                double amp = r.Strategy == 0 ? 1.5 : (r.Strategy == 1 ? 1.0 : 0.6);
+                if (MarketPrice > 1.08) r.Herd -= 2.0 * amp;        // 高位出栏
+                else if (MarketPrice < 0.92) r.Herd += 2.5 * amp;   // 谷底补栏
+                else r.Herd += (Rnd.NextDouble() - 0.5) * amp;
+                if (r.Herd < 8) r.Herd = 8;
+                if (r.Herd > 200) r.Herd = 200;
+            }
+            if (Rnd.NextDouble() < 0.012)
+            {
+                Rival r = Rivals[Rnd.Next(Rivals.Count)];
+                double roll = Rnd.NextDouble();
+                if (roll < 0.4) { r.Herd += 18; AddLog("【对手】" + r.Name + " 逆势扩栏，本地猪价承压"); }
+                else if (roll < 0.7) { r.Herd -= 25; AddLog("【对手】" + r.Name + " 闹了疫情，本地猪价抬升"); }
+                else { r.Herd -= 12; AddLog("【对手】" + r.Name + " 抛售存栏，本地猪价短时走低"); }
+                if (r.Herd < 8) r.Herd = 8;
+                if (r.Herd > 200) r.Herd = 200;
+            }
+        }
+
+        // 年结：出年报 + 办猪王大赛
+        private void CloseYear()
+        {
+            AnnualReport ar = new AnnualReport();
+            ar.Year = LastYear;
+            ar.Income = LifeIncome - YearStartIncome;
+            ar.Expense = LifeExpense - YearStartExpense;
+            ar.Profit = ar.Income - ar.Expense;
+            ar.Sold = TotalSold - YearStartSold;
+            ar.Born = TotalBorn - YearStartBorn;
+            ar.Died = TotalDied - YearStartDied;
+            ar.FeedCost = YearFeedCost; ar.WageCost = YearWageCost;
+            ar.InterestCost = YearInterestCost; ar.FineCost = YearFineCost; ar.UpkeepCost = YearUpkeepCost;
+
+            double playerScore = ar.Sold * 50.0 + Math.Max(0, ar.Profit) * 0.02 + Reputation * 2.0;
+            int rank = 0;
+            for (int i = 0; i < Rivals.Count; i++)
+            {
+                Rival r = Rivals[i];
+                double sf = r.Strategy == 0 ? 1.2 : (r.Strategy == 1 ? 1.0 : 0.8);
+                r.LastScore = r.Herd * sf * 30.0 + r.Rep * 2.0 + Rnd.NextDouble() * 300.0;
+                if (r.LastScore > playerScore) rank++;
+            }
+            ar.Rank = rank;
+            ar.Prize = Cfg.ContestPrize[rank];
+            if (ar.Prize > 0) Earn(ar.Prize);
+            Reputation += Cfg.ContestRep[rank] * StageRepMul;
+            if (rank == 0) { ContestWins++; Unlock("contest1"); }
+            YearReports.Add(ar);
+            if (YearReports.Count > 20) YearReports.RemoveAt(0);
+            AddLog("【年报】第 " + ar.Year + " 年：收入 " + Cfg.Money(ar.Income) + "，支出 " + Cfg.Money(ar.Expense) + "，净利 " + Cfg.Money(ar.Profit) + "，出栏 " + ar.Sold + " 头");
+            AddLog("【猪王大赛】第 " + (rank + 1) + " 名" + (rank == 0 ? "（夺冠！）" : "") + "，奖金 " + Cfg.Money(ar.Prize) + "，声誉 +" + Cfg.ContestRep[rank].ToString("0"));
+
+            YearStartIncome = LifeIncome; YearStartExpense = LifeExpense;
+            YearStartSold = TotalSold; YearStartBorn = TotalBorn; YearStartDied = TotalDied;
+            YearFeedCost = 0; YearWageCost = 0; YearInterestCost = 0; YearFineCost = 0; YearUpkeepCost = 0;
+            LastYear = YearNumber;
+            if (ChallengeMode && !ChallengeOver) Unlock("challenge1");
+        }
+
+        private void CheckChallengeOver()
+        {
+            if (!ChallengeMode || ChallengeOver) return;
+            if (Money <= 0 && Pigs.Count == 0 && Feed <= 0 && ColdKg <= 0 && LoanPrincipal > 0)
+            {
+                ChallengeOver = true;
+                AddLog("【挑战】现金归零、无猪无料还欠着银行——这一局走到头了。存活 " + DayNumber + " 天");
+            }
+        }
+
+        // ---- 肉鸽特质 ----
+        public bool HasTrait(string t) { return Traits.Contains(t); }
+        public double ChalFeedMul
+        {
+            get
+            {
+                double m = 1.0;
+                if (HasTrait("饲料世家")) m *= Cfg.ChalFeedGood;
+                if (HasTrait("料路不通")) m *= Cfg.ChalFeedBad;
+                return m;
+            }
+        }
+        public double ChalSickMul { get { return HasTrait("兽医世家") ? Cfg.ChalSickGood : 1.0; } }
+        public double ChalRepMul { get { return HasTrait("名声受损") ? Cfg.ChalRepBad : 1.0; } }
+        public double ChalLoanRateMul { get { return HasTrait("起步负债") ? Cfg.ChalLoanRateMul : 1.0; } }
+
+        public string TraitDesc(string t)
+        {
+            if (t == "饲料世家") return "饲料价 ×0.90";
+            if (t == "兽医世家") return "发病 ×0.85";
+            if (t == "祖传猪圈") return "开局自带 Lv.1 猪圈";
+            if (t == "起步负债") return "开局欠银行 ¥5,000，利率 ×2";
+            if (t == "料路不通") return "饲料价 ×1.15";
+            if (t == "环保重点户") return "环保抽检 15 天一次";
+            if (t == "老弱猪群") return "开局 2 头病弱土猪";
+            if (t == "名声受损") return "声誉获取 ×0.80";
+            return "";
+        }
+
+        // 挑战开局：随机 3 特质，破产即终局
+        public void StartChallenge()
+        {
+            ChallengeMode = true;
+            ChallengeOver = false;
+            Traits.Clear();
+            while (Traits.Count < 3)
+            {
+                string t = Cfg.TraitPool[Rnd.Next(Cfg.TraitPool.Length)];
+                if (!Traits.Contains(t)) Traits.Add(t);
+            }
+            if (HasTrait("祖传猪圈")) { PenLevel = 1; PenInvested = Cfg.PenPrice[0]; }
+            if (HasTrait("起步负债")) { LoanPrincipal = Cfg.ChalStartLoan; LoanTotalBorrowed = Cfg.ChalStartLoan; }
+            if (HasTrait("老弱猪群"))
+            {
+                for (int i = 0; i < 2; i++)
+                {
+                    Pig p = Pig.Create(NextId++, "土猪", Rnd, true);
+                    p.Sick = true; p.Health = 40;
+                    Pigs.Add(p);
+                }
+            }
+            string ts = "";
+            for (int i = 0; i < Traits.Count; i++) ts += (i > 0 ? "、" : "") + Traits[i] + "（" + TraitDesc(Traits[i]) + "）";
+            AddLog("【挑战】肉鸽开局：" + ts);
+        }
+
         public void Advance(double minutes, bool offline)
         {
             double left = minutes;
@@ -2093,7 +2290,7 @@ namespace PigTycoon
                     pDay -= Clinic * 0.004;
                     if (p.VaxDaysLeft > 0) pDay *= 0.35;
                     // 性格与体质基因：结实的扛病，急躁的爱闹毛病
-                    pDay *= p.TraitSick * (2.0 - p.BodyGene) * SeasonSickMul * StaffSickMul * p.HybridSickMul;
+                    pDay *= p.TraitSick * (2.0 - p.BodyGene) * SeasonSickMul * StaffSickMul * p.HybridSickMul * ChalSickMul;
                     if (pDay < 0.002) pDay = 0.002;
                     // 概率按天给，步长只有几分钟，这里按 dt 折算成这一步的概率
                     double pStep = pDay * (dt / Cfg.MinutesPerDay);
@@ -2500,6 +2697,7 @@ namespace PigTycoon
             upkeep *= 1.0 - Cfg.ManagerUpkeepPerSkill * ManagerSkill;
             if (upkeep > Money) upkeep = Money;
             Pay(upkeep);
+            YearUpkeepCost += upkeep;
 
             if (dayProfit > BestDayProfit) BestDayProfit = dayProfit;
             CloseDayReport();
@@ -2535,6 +2733,11 @@ namespace PigTycoon
             WalkFutures();
             WalkStaff();
             WalkProcess();
+            WalkRivals();
+
+            // 年结：跨过 160 天就出年报、办猪王大赛
+            if (YearNumber != LastYear) CloseYear();
+            CheckChallengeOver();
 
             // 换季日志：一年 160 天，四季各 40 天
             if (SeasonIndex != LastSeason)
@@ -2970,7 +3173,7 @@ namespace PigTycoon
                 return;
             }
 
-            CheckDaysLeft = Cfg.ManureCheckEvery;
+            CheckDaysLeft = HasTrait("环保重点户") ? Cfg.ChalCheckEvery : Cfg.ManureCheckEvery;
             RunInspection();
         }
 
@@ -3004,6 +3207,7 @@ namespace PigTycoon
             fine = Math.Round(fine * (1.0 + over) / 100.0) * 100.0;
             if (fine > Money) fine = Money;
             Pay(fine);
+            YearFineCost += fine;
             TotalFines++;
             TotalFinePay += fine;
             StopDaysLeft = Cfg.ManureStopDays;
@@ -3227,6 +3431,7 @@ namespace PigTycoon
                 double fine = Math.Max(1500.0, value * Cfg.CoverupFineMin);
                 if (fine > Money) fine = Money;
                 Pay(fine);
+                YearFineCost += fine;
                 TotalFine += fine;
                 CoverupCaught++;
                 Reputation -= 18;

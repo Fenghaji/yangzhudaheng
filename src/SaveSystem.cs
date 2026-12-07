@@ -185,6 +185,23 @@ namespace PigTycoon
                 sb.AppendLine("已育成系=" + string.Join(";", g.LineDone.ToArray()));
                 sb.AppendLine("精液累计收入=" + g.SemenEarn.ToString("0.##", CultureInfo.InvariantCulture));
                 sb.AppendLine("精液次数=" + g.SemenCount.ToString());
+                // v2.4 对手 / 年报 / 肉鸽开局
+                sb.AppendLine("挑战模式=" + (g.ChallengeMode ? "1" : "0"));
+                sb.AppendLine("特质=" + string.Join("|", g.Traits.ToArray()));
+                sb.AppendLine("挑战结束=" + (g.ChallengeOver ? "1" : "0"));
+                sb.AppendLine("夺冠次数=" + g.ContestWins.ToString());
+                sb.AppendLine("上年记录=" + g.LastYear.ToString());
+                sb.AppendLine("终身收入=" + g.LifeIncome.ToString("0.##", CultureInfo.InvariantCulture));
+                sb.AppendLine("终身支出=" + g.LifeExpense.ToString("0.##", CultureInfo.InvariantCulture));
+                sb.AppendLine("年度起点=" +
+                    g.YearStartIncome.ToString("0.##", CultureInfo.InvariantCulture) + "|" +
+                    g.YearStartExpense.ToString("0.##", CultureInfo.InvariantCulture) + "|" +
+                    g.YearStartSold.ToString() + "|" + g.YearStartBorn.ToString() + "|" + g.YearStartDied.ToString() + "|" +
+                    g.YearFeedCost.ToString("0.##", CultureInfo.InvariantCulture) + "|" +
+                    g.YearWageCost.ToString("0.##", CultureInfo.InvariantCulture) + "|" +
+                    g.YearInterestCost.ToString("0.##", CultureInfo.InvariantCulture) + "|" +
+                    g.YearFineCost.ToString("0.##", CultureInfo.InvariantCulture) + "|" +
+                    g.YearUpkeepCost.ToString("0.##", CultureInfo.InvariantCulture));
                 sb.AppendLine("[系谱]");
                 sb.AppendLine("# 编号|名字|品种|公母|长势基因|体质基因|肉质基因|父|母|杂交");
                 for (int i = 0; i < g.StudOrder.Count; i++)
@@ -234,6 +251,39 @@ namespace PigTycoon
                     }
                 }
                 sb.AppendLine("[期货结束]");
+                sb.AppendLine("[对手]");
+                sb.AppendLine("# 名字|存栏|策略|声誉|上次评分");
+                if (g.Rivals != null)
+                {
+                    for (int i = 0; i < g.Rivals.Count; i++)
+                    {
+                        Rival r = g.Rivals[i];
+                        sb.AppendLine(r.Name + "|" + r.Herd.ToString("0.##", CultureInfo.InvariantCulture) + "|" +
+                            r.Strategy.ToString() + "|" + r.Rep.ToString("0.##", CultureInfo.InvariantCulture) + "|" +
+                            r.LastScore.ToString("0.##", CultureInfo.InvariantCulture));
+                    }
+                }
+                sb.AppendLine("[对手结束]");
+                sb.AppendLine("[年报]");
+                sb.AppendLine("# 年|收入|支出|出栏|出生|死亡|名次|奖金|料|工资|利息|罚款|维护");
+                if (g.YearReports != null)
+                {
+                    for (int i = 0; i < g.YearReports.Count; i++)
+                    {
+                        AnnualReport a = g.YearReports[i];
+                        sb.AppendLine(a.Year.ToString() + "|" +
+                            a.Income.ToString("0.##", CultureInfo.InvariantCulture) + "|" +
+                            a.Expense.ToString("0.##", CultureInfo.InvariantCulture) + "|" +
+                            a.Sold.ToString() + "|" + a.Born.ToString() + "|" + a.Died.ToString() + "|" +
+                            a.Rank.ToString() + "|" + a.Prize.ToString("0.##", CultureInfo.InvariantCulture) + "|" +
+                            a.FeedCost.ToString("0.##", CultureInfo.InvariantCulture) + "|" +
+                            a.WageCost.ToString("0.##", CultureInfo.InvariantCulture) + "|" +
+                            a.InterestCost.ToString("0.##", CultureInfo.InvariantCulture) + "|" +
+                            a.FineCost.ToString("0.##", CultureInfo.InvariantCulture) + "|" +
+                            a.UpkeepCost.ToString("0.##", CultureInfo.InvariantCulture));
+                    }
+                }
+                sb.AppendLine("[年报结束]");
                 sb.AppendLine("[报价]");
                 sb.AppendLine("# 类型|买家|收什么|位掩码|倍率|剩余天|总天数|最少头数|保底价");
                 if (g.Offers != null)
@@ -379,6 +429,8 @@ namespace PigTycoon
                 List<string> staffLines = new List<string>();
                 List<string> procLines = new List<string>();
                 List<string> studLines = new List<string>();
+                List<string> rivalLines = new List<string>();
+                List<string> yearLines = new List<string>();
                 int section = 0;
 
                 for (int i = 0; i < lines.Length; i++)
@@ -405,6 +457,10 @@ namespace PigTycoon
                     if (t == "[加工结束]") { section = 0; continue; }
                     if (t == "[系谱]") { section = 10; continue; }
                     if (t == "[系谱结束]") { section = 0; continue; }
+                    if (t == "[对手]") { section = 11; continue; }
+                    if (t == "[对手结束]") { section = 0; continue; }
+                    if (t == "[年报]") { section = 12; continue; }
+                    if (t == "[年报结束]") { section = 0; continue; }
                     if (t == "[日志]") { section = 2; continue; }
                     if (t == "[日志结束]") { section = 0; continue; }
                     if (t.StartsWith("#")) continue;
@@ -419,6 +475,8 @@ namespace PigTycoon
                     if (section == 8) { staffLines.Add(t); continue; }
                     if (section == 9) { procLines.Add(t); continue; }
                     if (section == 10) { studLines.Add(t); continue; }
+                    if (section == 11) { rivalLines.Add(t); continue; }
+                    if (section == 12) { yearLines.Add(t); continue; }
                     int eq = t.IndexOf('=');
                     if (eq > 0)
                     {
@@ -764,6 +822,77 @@ namespace PigTycoon
                     g.Studbook[r.Id] = r;
                     g.StudOrder.Add(r.Id);
                     if (g.StudOrder.Count > 200) { g.Studbook.Remove(g.StudOrder[0]); g.StudOrder.RemoveAt(0); }
+                }
+                // v2.4 对手 / 年报 / 肉鸽：旧档没有就按默认三家对手补
+                g.ChallengeMode = d.ContainsKey("挑战模式") && d["挑战模式"] == "1";
+                g.ChallengeOver = d.ContainsKey("挑战结束") && d["挑战结束"] == "1";
+                g.Traits.Clear();
+                string traitRaw = Str(d, "特质", "");
+                if (traitRaw.Length > 0)
+                {
+                    string[] ts = traitRaw.Split('|');
+                    for (int i = 0; i < ts.Length; i++)
+                    {
+                        string tt = ts[i].Trim();
+                        if (tt.Length > 0 && !g.Traits.Contains(tt)) g.Traits.Add(tt);
+                    }
+                }
+                g.ContestWins = Int(d, "夺冠次数", 0);
+                g.LastYear = Int(d, "上年记录", 1);
+                if (g.LastYear < 1) g.LastYear = 1;
+                g.LifeIncome = Num(d, "终身收入", 0);
+                g.LifeExpense = Num(d, "终身支出", 0);
+                string ys = Str(d, "年度起点", "");
+                if (ys.Length > 0)
+                {
+                    string[] yp = ys.Split('|');
+                    if (yp.Length >= 10)
+                    {
+                        g.YearStartIncome = Num2(yp[0], 0); g.YearStartExpense = Num2(yp[1], 0);
+                        g.YearStartSold = Int2(yp[2], 0); g.YearStartBorn = Int2(yp[3], 0); g.YearStartDied = Int2(yp[4], 0);
+                        g.YearFeedCost = Num2(yp[5], 0); g.YearWageCost = Num2(yp[6], 0);
+                        g.YearInterestCost = Num2(yp[7], 0); g.YearFineCost = Num2(yp[8], 0); g.YearUpkeepCost = Num2(yp[9], 0);
+                    }
+                }
+                if (rivalLines.Count > 0)
+                {
+                    g.Rivals.Clear();
+                    for (int i = 0; i < rivalLines.Count; i++)
+                    {
+                        string[] rp = rivalLines[i].Split('|');
+                        if (rp.Length < 4) continue;
+                        Rival r = new Rival();
+                        r.Name = rp[0];
+                        r.Herd = Num2(rp[1], 30);
+                        r.Strategy = Int2(rp[2], 1);
+                        r.Rep = Num2(rp[3], 20);
+                        r.LastScore = rp.Length > 4 ? Num2(rp[4], 0) : 0;
+                        if (r.Name.Length == 0) continue;
+                        if (r.Strategy < 0 || r.Strategy > 2) r.Strategy = 1;
+                        if (r.Herd < 8) r.Herd = 8;
+                        if (r.Herd > 200) r.Herd = 200;
+                        g.Rivals.Add(r);
+                    }
+                }
+                for (int i = 0; i < yearLines.Count; i++)
+                {
+                    string[] ap = yearLines[i].Split('|');
+                    if (ap.Length < 8) continue;
+                    AnnualReport a = new AnnualReport();
+                    a.Year = Int2(ap[0], 0);
+                    a.Income = Num2(ap[1], 0); a.Expense = Num2(ap[2], 0);
+                    a.Sold = Int2(ap[3], 0); a.Born = Int2(ap[4], 0); a.Died = Int2(ap[5], 0);
+                    a.Rank = Int2(ap[6], 3); a.Prize = Num2(ap[7], 0);
+                    if (ap.Length >= 13)
+                    {
+                        a.FeedCost = Num2(ap[8], 0); a.WageCost = Num2(ap[9], 0);
+                        a.InterestCost = Num2(ap[10], 0); a.FineCost = Num2(ap[11], 0); a.UpkeepCost = Num2(ap[12], 0);
+                    }
+                    a.Profit = a.Income - a.Expense;
+                    if (a.Year <= 0) continue;
+                    if (a.Rank < 0 || a.Rank > 3) a.Rank = 3;
+                    g.YearReports.Add(a);
+                    if (g.YearReports.Count > 20) g.YearReports.RemoveAt(0);
                 }
             string ptype;
             if (d.TryGetValue("采购类型", out ptype) && ptype != null && ptype.Length > 0 && Cfg.GetPurchaseType(ptype) != null)

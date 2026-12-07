@@ -304,7 +304,7 @@ namespace PigTycoon
         public const double StartFeed = 100.0;
         public const double BaseFeedPrice = 3.5;
         public const int MaxOfflineHours = 8;
-        public const string Version = "2.3";
+        public const string Version = "2.4";
 
         // ---- 四季：1 游戏年 = 160 天（与猪周期同长），每季 40 天 ----
         // 现实锚点：猪最适 18~22℃，>28℃ 热应激减食，冬季呼吸道与腹泻高发
@@ -829,6 +829,27 @@ public static PurchaseType GetPurchaseType(string id)
         public const double HybridGrowth2 = 1.10;  // 三元杂交长势
         public const double HybridBody = 1.04;     // 杂交抗病
 
+        // ---- v2.4 对手 / 年报 / 肉鸽开局 ----
+        public static readonly string[] RivalName = new string[] { "东坡猪场", "河湾养殖", "老李猪场" };
+        public static readonly string[] RivalStrategyName = new string[] { "激进", "稳健", "保守" };
+        public const double RivalBaseHerd = 90.0;      // 三家基准总存栏
+        public const double RivalPriceK = 0.0004;      // 每超出 1 头压价 0.04%
+        public const double RivalPriceClamp = 0.08;    // 价格影响封顶 ±8%
+        public static readonly double[] ContestPrize = new double[] { 5000, 2000, 1000, 0 };
+        public static readonly double[] ContestRep = new double[] { 5, 3, 1, 0 };
+        // 肉鸽特质池
+        public static readonly string[] TraitPool = new string[]
+        {
+            "饲料世家", "兽医世家", "祖传猪圈", "起步负债", "料路不通", "环保重点户", "老弱猪群", "名声受损"
+        };
+        public const double ChalFeedGood = 0.90;
+        public const double ChalFeedBad = 1.15;
+        public const double ChalSickGood = 0.85;
+        public const double ChalRepBad = 0.80;
+        public const double ChalStartLoan = 5000;
+        public const double ChalLoanRateMul = 2.0;
+        public const int ChalCheckEvery = 15;
+
         public static readonly AchInfo[] Achievements = new AchInfo[]
         {
             new AchInfo("first_pig", "第一头猪", "买下第一头仔猪"),
@@ -858,6 +879,8 @@ public static PurchaseType GetPurchaseType(string id)
             new AchInfo("hybrid1", "三元杂交", "育成第一头三元杂交猪"),
             new AchInfo("line1", "自成一家", "育成第一个品系"),
             new AchInfo("semen1", "第一份精液订单", "完成一次采精出售"),
+            new AchInfo("contest1", "猪王", "在猪王大赛夺冠"),
+            new AchInfo("challenge1", "绝地翻盘", "挑战开局存活满一个游戏年"),
         };
 
         // ---- 生长三段：保育期最快，育肥后期料肉比变差、增重放缓 ----
