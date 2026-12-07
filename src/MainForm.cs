@@ -36,12 +36,12 @@ namespace PigTycoon
     {
         None, Money, Pig, Feed, Star, Chart, Leaf, Syringe, Heart, Card, Coin, Map, Bank,
         Person, Box, Tree, Flag, Link, List, Trophy, Broom, Cross, Tag, Tags, Expand, Gear,
-        Shield, Virus, Sun, Scale
+        Shield, Virus, Sun, Scale, Blossom
     }
 
     public static class IconPainter
     {
-        public static void Draw(Graphics g, IconKind kind, Rectangle r, Color c)
+        public static void DrawLine(Graphics g, IconKind kind, Rectangle r, Color c)
         {
             if (kind == IconKind.None || r.Width < 4 || r.Height < 4) return;
             bool aa = g.SmoothingMode != System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
@@ -208,6 +208,253 @@ namespace PigTycoon
                         break;
                 }
             }
+            if (aa) g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.Default;
+        }
+
+        // v2.9 彩色填充卡通图标（方案B美术）：多色填充+高光，c 仅作徽章/描边强调色
+        public static void Draw(Graphics g, IconKind kind, Rectangle r, Color c)
+        {
+            if (kind == IconKind.None || r.Width < 4 || r.Height < 4) return;
+            bool aa = g.SmoothingMode != System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            if (aa) g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            float x = r.X, y = r.Y, w = r.Width, h = r.Height;
+            Color green = Color.FromArgb(126, 200, 126), greenD = Color.FromArgb(70, 140, 80);
+            Color pink = Color.FromArgb(246, 168, 184), pinkD = Color.FromArgb(214, 120, 140);
+            Color gold = Color.FromArgb(244, 197, 66), goldD = Color.FromArgb(190, 140, 40);
+            Color orange = Color.FromArgb(232, 163, 61), orangeD = Color.FromArgb(180, 115, 40);
+            Color tan = Color.FromArgb(216, 176, 106), tanD = Color.FromArgb(160, 120, 60);
+            Color blue = Color.FromArgb(110, 160, 220), blueD = Color.FromArgb(70, 110, 170);
+            Color purple = Color.FromArgb(180, 138, 224), red = Color.FromArgb(226, 90, 90);
+            Color gray = Color.FromArgb(170, 180, 175), grayD = Color.FromArgb(110, 120, 115);
+            Color white = Color.FromArgb(245, 248, 245), teal = Color.FromArgb(90, 190, 180);
+            using (SolidBrush b = new SolidBrush(green))
+            using (Pen p = new Pen(greenD, Math.Max(1f, w / 14f)))
+            {
+                switch (kind)
+                {
+                    case IconKind.Money:
+                        b.Color = green; g.FillRectangle(b, x + w * 0.06f, y + h * 0.24f, w * 0.88f, h * 0.52f);
+                        p.Color = greenD; g.DrawRectangle(p, x + w * 0.06f, y + h * 0.24f, w * 0.88f, h * 0.52f);
+                        b.Color = Color.FromArgb(220, 245, 220); g.FillEllipse(b, x + w * 0.36f, y + h * 0.34f, w * 0.28f, h * 0.32f);
+                        b.Color = greenD; g.FillRectangle(b, x + w * 0.12f, y + h * 0.3f, w * 0.08f, h * 0.4f);
+                        g.FillRectangle(b, x + w * 0.8f, y + h * 0.3f, w * 0.08f, h * 0.4f);
+                        break;
+                    case IconKind.Pig:
+                        DrawPigFace(g, r, pink, false);
+                        break;
+                    case IconKind.Feed:
+                        b.Color = tan; g.FillPolygon(b, new PointF[] { new PointF(x + w * 0.25f, y + h * 0.3f), new PointF(x + w * 0.75f, y + h * 0.3f), new PointF(x + w * 0.9f, y + h * 0.92f), new PointF(x + w * 0.1f, y + h * 0.92f) });
+                        b.Color = tanD; g.FillRectangle(b, x + w * 0.32f, y + h * 0.1f, w * 0.36f, h * 0.18f);
+                        b.Color = gold; g.FillEllipse(b, x + w * 0.35f, y + h * 0.5f, w * 0.1f, h * 0.1f);
+                        g.FillEllipse(b, x + w * 0.55f, y + h * 0.62f, w * 0.1f, h * 0.1f);
+                        break;
+                    case IconKind.Star:
+                        b.Color = gold; g.FillPolygon(b, StarPts(x + w / 2, y + h / 2, w * 0.5f, h * 0.5f));
+                        b.Color = Color.FromArgb(255, 235, 160); g.FillEllipse(b, x + w * 0.36f, y + h * 0.3f, w * 0.16f, h * 0.16f);
+                        break;
+                    case IconKind.Chart:
+                        b.Color = orange; g.FillRectangle(b, x + w * 0.12f, y + h * 0.55f, w * 0.2f, h * 0.35f);
+                        b.Color = gold; g.FillRectangle(b, x + w * 0.4f, y + h * 0.3f, w * 0.2f, h * 0.6f);
+                        b.Color = orangeD; g.FillRectangle(b, x + w * 0.68f, y + h * 0.1f, w * 0.2f, h * 0.8f);
+                        break;
+                    case IconKind.Leaf:
+                        b.Color = green; g.FillEllipse(b, x + w * 0.15f, y + h * 0.1f, w * 0.7f, h * 0.62f);
+                        p.Color = greenD; g.DrawLine(p, x + w * 0.2f, y + h * 0.9f, x + w * 0.75f, y + h * 0.25f);
+                        break;
+                    case IconKind.Syringe:
+                        b.Color = Color.FromArgb(210, 230, 245); g.FillRectangle(b, x + w * 0.3f, y + h * 0.25f, w * 0.4f, h * 0.5f);
+                        b.Color = blue; g.FillRectangle(b, x + w * 0.3f, y + h * 0.5f, w * 0.4f, h * 0.25f);
+                        p.Color = gray; g.DrawLine(p, x + w * 0.5f, y + h * 0.75f, x + w * 0.5f, y + h * 0.95f);
+                        g.DrawLine(p, x + w * 0.5f, y + h * 0.05f, x + w * 0.5f, y + h * 0.25f);
+                        g.DrawLine(p, x + w * 0.28f, y + h * 0.12f, x + w * 0.72f, y + h * 0.12f);
+                        break;
+                    case IconKind.Heart:
+                        b.Color = pinkD; g.FillEllipse(b, x + w * 0.12f, y + h * 0.15f, w * 0.4f, h * 0.4f);
+                        g.FillEllipse(b, x + w * 0.48f, y + h * 0.15f, w * 0.4f, h * 0.4f);
+                        g.FillPolygon(b, new PointF[] { new PointF(x + w * 0.14f, y + h * 0.4f), new PointF(x + w * 0.86f, y + h * 0.4f), new PointF(x + w * 0.5f, y + h * 0.92f) });
+                        b.Color = Color.FromArgb(255, 200, 215); g.FillEllipse(b, x + w * 0.24f, y + h * 0.24f, w * 0.14f, h * 0.14f);
+                        break;
+                    case IconKind.Card:
+                        b.Color = purple; g.FillRectangle(b, x + w * 0.15f, y + h * 0.1f, w * 0.7f, h * 0.8f);
+                        b.Color = white; g.FillRectangle(b, x + w * 0.26f, y + h * 0.3f, w * 0.48f, h * 0.08f);
+                        g.FillRectangle(b, x + w * 0.26f, y + h * 0.5f, w * 0.48f, h * 0.08f);
+                        g.FillRectangle(b, x + w * 0.26f, y + h * 0.7f, w * 0.3f, h * 0.08f);
+                        break;
+                    case IconKind.Coin:
+                        b.Color = gold; g.FillEllipse(b, x + w * 0.08f, y + h * 0.08f, w * 0.84f, h * 0.84f);
+                        p.Color = goldD; g.DrawEllipse(p, x + w * 0.08f, y + h * 0.08f, w * 0.84f, h * 0.84f);
+                        using (Font ft = new Font("Microsoft YaHei UI", Math.Max(6f, h * 0.42f), FontStyle.Bold))
+                        using (SolidBrush tb = new SolidBrush(goldD))
+                            g.DrawString("¥", ft, tb, x + w * 0.28f, y + h * 0.2f);
+                        break;
+                    case IconKind.Map:
+                        b.Color = green; g.FillEllipse(b, x + w * 0.2f, y + h * 0.08f, w * 0.6f, h * 0.55f);
+                        g.FillPolygon(b, new PointF[] { new PointF(x + w * 0.28f, y + h * 0.45f), new PointF(x + w * 0.72f, y + h * 0.45f), new PointF(x + w * 0.5f, y + h * 0.95f) });
+                        b.Color = white; g.FillEllipse(b, x + w * 0.4f, y + h * 0.24f, w * 0.2f, h * 0.2f);
+                        break;
+                    case IconKind.Bank:
+                        b.Color = gold; g.FillPolygon(b, new PointF[] { new PointF(x + w * 0.5f, y + h * 0.05f), new PointF(x + w * 0.95f, y + h * 0.35f), new PointF(x + w * 0.05f, y + h * 0.35f) });
+                        b.Color = gray; g.FillRectangle(b, x + w * 0.15f, y + h * 0.4f, w * 0.14f, h * 0.4f);
+                        g.FillRectangle(b, x + w * 0.43f, y + h * 0.4f, w * 0.14f, h * 0.4f);
+                        g.FillRectangle(b, x + w * 0.71f, y + h * 0.4f, w * 0.14f, h * 0.4f);
+                        b.Color = grayD; g.FillRectangle(b, x + w * 0.08f, y + h * 0.85f, w * 0.84f, h * 0.1f);
+                        break;
+                    case IconKind.Person:
+                        b.Color = Color.FromArgb(240, 200, 170); g.FillEllipse(b, x + w * 0.3f, y + h * 0.08f, w * 0.4f, h * 0.4f);
+                        b.Color = blue; g.FillEllipse(b, x + w * 0.15f, y + h * 0.5f, w * 0.7f, h * 0.5f);
+                        b.Color = white; g.FillRectangle(b, x + w * 0.44f, y + h * 0.55f, w * 0.12f, h * 0.3f);
+                        break;
+                    case IconKind.Box:
+                        b.Color = tan; g.FillRectangle(b, x + w * 0.12f, y + h * 0.3f, w * 0.76f, h * 0.6f);
+                        b.Color = tanD; g.FillRectangle(b, x + w * 0.06f, y + h * 0.12f, w * 0.88f, h * 0.16f);
+                        b.Color = gold; g.FillRectangle(b, x + w * 0.44f, y + h * 0.3f, w * 0.12f, h * 0.6f);
+                        break;
+                    case IconKind.Tree:
+                        b.Color = tanD; g.FillRectangle(b, x + w * 0.44f, y + h * 0.5f, w * 0.12f, h * 0.45f);
+                        b.Color = green; g.FillEllipse(b, x + w * 0.28f, y + h * 0.05f, w * 0.44f, h * 0.44f);
+                        g.FillEllipse(b, x + w * 0.08f, y + h * 0.3f, w * 0.36f, h * 0.36f);
+                        g.FillEllipse(b, x + w * 0.56f, y + h * 0.3f, w * 0.36f, h * 0.36f);
+                        break;
+                    case IconKind.Flag:
+                        p.Color = gray; g.DrawLine(p, x + w * 0.25f, y + h * 0.05f, x + w * 0.25f, y + h * 0.95f);
+                        b.Color = red; g.FillPolygon(b, new PointF[] { new PointF(x + w * 0.25f, y + h * 0.08f), new PointF(x + w * 0.9f, y + h * 0.25f), new PointF(x + w * 0.25f, y + h * 0.45f) });
+                        break;
+                    case IconKind.Link:
+                        p.Color = teal; g.DrawEllipse(p, x + w * 0.08f, y + h * 0.3f, w * 0.5f, h * 0.4f);
+                        p.Color = blue; g.DrawEllipse(p, x + w * 0.42f, y + h * 0.3f, w * 0.5f, h * 0.4f);
+                        break;
+                    case IconKind.List:
+                        b.Color = white; g.FillRectangle(b, x + w * 0.15f, y + h * 0.08f, w * 0.7f, h * 0.84f);
+                        p.Color = gray; g.DrawLine(p, x + w * 0.28f, y + h * 0.3f, x + w * 0.72f, y + h * 0.3f);
+                        g.DrawLine(p, x + w * 0.28f, y + h * 0.5f, x + w * 0.72f, y + h * 0.5f);
+                        g.DrawLine(p, x + w * 0.28f, y + h * 0.7f, x + w * 0.72f, y + h * 0.7f);
+                        break;
+                    case IconKind.Trophy:
+                        b.Color = gold; g.FillRectangle(b, x + w * 0.25f, y + h * 0.1f, w * 0.5f, h * 0.4f);
+                        g.FillRectangle(b, x + w * 0.42f, y + h * 0.5f, w * 0.16f, h * 0.25f);
+                        g.FillRectangle(b, x + w * 0.28f, y + h * 0.78f, w * 0.44f, h * 0.14f);
+                        p.Color = goldD; g.DrawArc(p, x + w * 0.05f, y + h * 0.12f, w * 0.3f, h * 0.3f, 90, 180);
+                        g.DrawArc(p, x + w * 0.65f, y + h * 0.12f, w * 0.3f, h * 0.3f, 270, 180);
+                        b.Color = Color.FromArgb(255, 235, 160); g.FillRectangle(b, x + w * 0.3f, y + h * 0.15f, w * 0.1f, h * 0.3f);
+                        break;
+                    case IconKind.Broom:
+                        p.Color = tanD; g.DrawLine(p, x + w * 0.7f, y + h * 0.05f, x + w * 0.4f, y + h * 0.55f);
+                        b.Color = tan; g.FillPolygon(b, new PointF[] { new PointF(x + w * 0.25f, y + h * 0.5f), new PointF(x + w * 0.55f, y + h * 0.6f), new PointF(x + w * 0.45f, y + h * 0.95f), new PointF(x + w * 0.1f, y + h * 0.8f) });
+                        break;
+                    case IconKind.Cross:
+                        b.Color = blue; g.FillRectangle(b, x + w * 0.08f, y + h * 0.08f, w * 0.84f, h * 0.84f);
+                        b.Color = white; g.FillRectangle(b, x + w * 0.38f, y + h * 0.2f, w * 0.24f, h * 0.6f);
+                        g.FillRectangle(b, x + w * 0.2f, y + h * 0.38f, w * 0.6f, h * 0.24f);
+                        break;
+                    case IconKind.Tag:
+                        b.Color = gold; g.FillPolygon(b, new PointF[] { new PointF(x + w * 0.1f, y + h * 0.1f), new PointF(x + w * 0.6f, y + h * 0.1f), new PointF(x + w * 0.9f, y + h * 0.5f), new PointF(x + w * 0.6f, y + h * 0.9f), new PointF(x + w * 0.1f, y + h * 0.9f) });
+                        b.Color = goldD; g.FillEllipse(b, x + w * 0.2f, y + h * 0.4f, w * 0.18f, h * 0.18f);
+                        break;
+                    case IconKind.Tags:
+                        b.Color = gold; g.FillPolygon(b, new PointF[] { new PointF(x + w * 0.05f, y + h * 0.2f), new PointF(x + w * 0.5f, y + h * 0.2f), new PointF(x + w * 0.75f, y + h * 0.5f), new PointF(x + w * 0.5f, y + h * 0.8f), new PointF(x + w * 0.05f, y + h * 0.8f) });
+                        b.Color = orange; g.FillPolygon(b, new PointF[] { new PointF(x + w * 0.3f, y + h * 0.05f), new PointF(x + w * 0.75f, y + h * 0.05f), new PointF(x + w * 0.95f, y + h * 0.35f), new PointF(x + w * 0.75f, y + h * 0.6f), new PointF(x + w * 0.5f, y + h * 0.35f) });
+                        break;
+                    case IconKind.Expand:
+                        p.Color = green; g.DrawLine(p, x + w * 0.1f, y + h * 0.35f, x + w * 0.1f, y + h * 0.1f);
+                        g.DrawLine(p, x + w * 0.1f, y + h * 0.1f, x + w * 0.35f, y + h * 0.1f);
+                        g.DrawLine(p, x + w * 0.9f, y + h * 0.65f, x + w * 0.9f, y + h * 0.9f);
+                        g.DrawLine(p, x + w * 0.9f, y + h * 0.9f, x + w * 0.65f, y + h * 0.9f);
+                        g.DrawLine(p, x + w * 0.1f, y + h * 0.1f, x + w * 0.9f, y + h * 0.9f);
+                        break;
+                    case IconKind.Gear:
+                        b.Color = gray; g.FillEllipse(b, x + w * 0.25f, y + h * 0.25f, w * 0.5f, h * 0.5f);
+                        for (int i = 0; i < 8; i++)
+                        {
+                            double a = i * Math.PI / 4;
+                            float cx = x + w / 2 + (float)Math.Cos(a) * w * 0.4f;
+                            float cy = y + h / 2 + (float)Math.Sin(a) * h * 0.4f;
+                            g.FillRectangle(b, cx - w * 0.08f, cy - h * 0.08f, w * 0.16f, h * 0.16f);
+                        }
+                        b.Color = grayD; g.FillEllipse(b, x + w * 0.38f, y + h * 0.38f, w * 0.24f, h * 0.24f);
+                        break;
+                    case IconKind.Shield:
+                        b.Color = green; g.FillPolygon(b, new PointF[] { new PointF(x + w * 0.5f, y + h * 0.05f), new PointF(x + w * 0.9f, y + h * 0.2f), new PointF(x + w * 0.9f, y + h * 0.55f), new PointF(x + w * 0.5f, y + h * 0.95f), new PointF(x + w * 0.1f, y + h * 0.55f), new PointF(x + w * 0.1f, y + h * 0.2f) });
+                        p.Color = white; g.DrawLine(p, x + w * 0.32f, y + h * 0.45f, x + w * 0.45f, y + h * 0.6f);
+                        g.DrawLine(p, x + w * 0.45f, y + h * 0.6f, x + w * 0.7f, y + h * 0.3f);
+                        break;
+                    case IconKind.Virus:
+                        p.Color = Color.FromArgb(180, 60, 60);
+                        for (int i = 0; i < 8; i++)
+                        {
+                            double a = i * Math.PI / 4;
+                            g.DrawLine(p, x + w / 2 + (float)Math.Cos(a) * w * 0.25f, y + h / 2 + (float)Math.Sin(a) * h * 0.25f,
+                                x + w / 2 + (float)Math.Cos(a) * w * 0.45f, y + h / 2 + (float)Math.Sin(a) * h * 0.45f);
+                        }
+                        b.Color = red; g.FillEllipse(b, x + w * 0.25f, y + h * 0.25f, w * 0.5f, h * 0.5f);
+                        b.Color = Color.FromArgb(255, 160, 160); g.FillEllipse(b, x + w * 0.35f, y + h * 0.35f, w * 0.12f, h * 0.12f);
+                        break;
+                    case IconKind.Sun:
+                        p.Color = orange;
+                        for (int i = 0; i < 8; i++)
+                        {
+                            double a = i * Math.PI / 4;
+                            g.DrawLine(p, x + w / 2 + (float)Math.Cos(a) * w * 0.3f, y + h / 2 + (float)Math.Sin(a) * h * 0.3f,
+                                x + w / 2 + (float)Math.Cos(a) * w * 0.48f, y + h / 2 + (float)Math.Sin(a) * h * 0.48f);
+                        }
+                        b.Color = gold; g.FillEllipse(b, x + w * 0.3f, y + h * 0.3f, w * 0.4f, h * 0.4f);
+                        break;
+                    case IconKind.Scale:
+                        p.Color = goldD; g.DrawLine(p, x + w * 0.5f, y + h * 0.1f, x + w * 0.5f, y + h * 0.8f);
+                        g.DrawLine(p, x + w * 0.15f, y + h * 0.25f, x + w * 0.85f, y + h * 0.25f);
+                        b.Color = gold; g.FillRectangle(b, x + w * 0.3f, y + h * 0.82f, w * 0.4f, h * 0.12f);
+                        p.Color = gold; g.DrawArc(p, x + w * 0.05f, y + h * 0.25f, w * 0.3f, h * 0.35f, 0, 180);
+                        g.DrawArc(p, x + w * 0.65f, y + h * 0.25f, w * 0.3f, h * 0.35f, 0, 180);
+                        break;
+                    case IconKind.Blossom:
+                        b.Color = pink;
+                        for (int i = 0; i < 5; i++)
+                        {
+                            double a = -Math.PI / 2 + i * 2 * Math.PI / 5;
+                            g.FillEllipse(b, x + w / 2 + (float)Math.Cos(a) * w * 0.26f - w * 0.16f, y + h / 2 + (float)Math.Sin(a) * h * 0.26f - h * 0.16f, w * 0.32f, h * 0.32f);
+                        }
+                        b.Color = gold; g.FillEllipse(b, x + w * 0.4f, y + h * 0.4f, w * 0.2f, h * 0.2f);
+                        break;
+                }
+            }
+            if (aa) g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.Default;
+        }
+
+        // 圆形徽章底 + 卡通图标（KPI 用，方案B的彩色圆底）
+        public static void DrawBadged(Graphics g, IconKind kind, Rectangle r, Color accent)
+        {
+            bool aa = g.SmoothingMode != System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            if (aa) g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (SolidBrush cb = new SolidBrush(DashboardPalette.Blend(accent, Color.FromArgb(16, 19, 17), 0.45)))
+                g.FillEllipse(cb, r);
+            int inset = Math.Max(2, r.Width / 5);
+            Draw(g, kind, new Rectangle(r.X + inset, r.Y + inset, r.Width - inset * 2, r.Height - inset * 2), accent);
+            if (aa) g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.Default;
+        }
+
+        // 侧视卡通猪（表格头像，方案B的粉色小猪）
+        public static void DrawPigSide(Graphics g, Rectangle r, Color tint, bool sick)
+        {
+            bool aa = g.SmoothingMode != System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            if (aa) g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            float x = r.X, y = r.Y, w = r.Width, h = r.Height;
+            Color dark = DashboardPalette.Blend(tint, Color.Black, 0.3);
+            using (SolidBrush b = new SolidBrush(tint))
+            using (SolidBrush db = new SolidBrush(dark))
+            {
+                g.FillRectangle(db, x + w * 0.2f, y + h * 0.7f, w * 0.1f, h * 0.28f);
+                g.FillRectangle(db, x + w * 0.42f, y + h * 0.7f, w * 0.1f, h * 0.28f);
+                g.FillRectangle(db, x + w * 0.62f, y + h * 0.7f, w * 0.1f, h * 0.28f);
+                g.FillEllipse(b, x + w * 0.1f, y + h * 0.25f, w * 0.68f, h * 0.55f);
+                g.FillEllipse(b, x + w * 0.6f, y + h * 0.18f, w * 0.36f, h * 0.42f);
+                g.FillPolygon(b, new PointF[] { new PointF(x + w * 0.66f, y + h * 0.22f), new PointF(x + w * 0.74f, y + h * 0.02f), new PointF(x + w * 0.84f, y + h * 0.2f) });
+                g.FillEllipse(db, x + w * 0.86f, y + h * 0.34f, w * 0.14f, h * 0.16f);
+                g.FillEllipse(b, x + w * 0.02f, y + h * 0.35f, w * 0.1f, h * 0.1f);
+            }
+            using (SolidBrush eb = new SolidBrush(Color.FromArgb(160, 0, 0, 0)))
+                g.FillEllipse(eb, x + w * 0.74f, y + h * 0.3f, w * 0.06f, h * 0.08f);
+            if (sick)
+                using (SolidBrush sb = new SolidBrush(Color.FromArgb(160, 200, 70, 60)))
+                    g.FillEllipse(sb, x + w * 0.3f, y + h * 0.3f, w * 0.2f, h * 0.2f);
             if (aa) g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.Default;
         }
 
@@ -463,7 +710,7 @@ namespace PigTycoon
                 e.Graphics.FillRectangle(b, new Rectangle(0, 0, 4, Height));
             using (Pen p = new Pen(DashboardPalette.Blend(DashboardPalette.Border, accent, 0.30)))
                 e.Graphics.DrawRectangle(p, new Rectangle(0, 0, Width - 1, Height - 1));
-            IconPainter.Draw(e.Graphics, Icon, new Rectangle(10, 6, 16, 16), accent);
+            IconPainter.DrawBadged(e.Graphics, Icon, new Rectangle(8, 4, 22, 22), accent);
         }
     }
 
@@ -538,25 +785,48 @@ namespace PigTycoon
         protected override void OnPaint(PaintEventArgs e)
         {
             Color accent = Enabled ? AccentColor : DashboardPalette.Blend(AccentColor, DashboardPalette.Canvas, 0.55);
-            using (SolidBrush bg = new SolidBrush(BackColor))
-                e.Graphics.FillRectangle(bg, ClientRectangle);
-            using (SolidBrush stripe = new SolidBrush(accent))
-                e.Graphics.FillRectangle(stripe, new Rectangle(0, Description == null ? 6 : 0, 4, Description == null ? Height - 12 : Height));
-            using (Pen edge = new Pen(DashboardPalette.Blend(DashboardPalette.Border, accent, pressed ? 0.55 : (hovering ? 0.42 : 0.16))))
-                e.Graphics.DrawRectangle(edge, new Rectangle(0, 0, Width - 1, Height - 1));
+            bool card = !string.IsNullOrEmpty(Description);
+            if (card)
+            {
+                // v2.9 方案B：日常操作改彩色渐变圆角卡 + 白色卡通图标/文字
+                using (System.Drawing.Drawing2D.GraphicsPath rr = RoundRect(new Rectangle(0, 0, Width - 1, Height - 1), 8))
+                {
+                    using (System.Drawing.Drawing2D.LinearGradientBrush gb = new System.Drawing.Drawing2D.LinearGradientBrush(
+                        new Point(0, 0), new Point(0, Height),
+                        DashboardPalette.Blend(accent, Color.White, hovering ? 0.22 : 0.10),
+                        DashboardPalette.Blend(accent, Color.Black, pressed ? 0.45 : 0.30)))
+                        e.Graphics.FillPath(gb, rr);
+                    using (Pen edge = new Pen(Color.FromArgb(60, 255, 255, 255)))
+                        e.Graphics.DrawPath(edge, rr);
+                }
+            }
+            else
+            {
+                using (SolidBrush bg = new SolidBrush(BackColor))
+                    e.Graphics.FillRectangle(bg, ClientRectangle);
+                using (SolidBrush stripe = new SolidBrush(accent))
+                    e.Graphics.FillRectangle(stripe, new Rectangle(0, 6, 4, Height - 12));
+                using (Pen edge = new Pen(DashboardPalette.Blend(DashboardPalette.Border, accent, pressed ? 0.55 : (hovering ? 0.42 : 0.16))))
+                    e.Graphics.DrawRectangle(edge, new Rectangle(0, 0, Width - 1, Height - 1));
+            }
 
-            Color titleColor = Enabled ? ForeColor : DashboardPalette.Blend(ForeColor, BackColor, 0.55);
+            Color titleColor = card ? (Enabled ? Color.White : DashboardPalette.Blend(Color.White, BackColor, 0.5))
+                                    : (Enabled ? ForeColor : DashboardPalette.Blend(ForeColor, BackColor, 0.55));
+            Color descColor = card ? (Enabled ? Color.FromArgb(215, 255, 255, 255) : DashboardPalette.Blend(Color.White, BackColor, 0.6))
+                                   : (Enabled ? DashboardPalette.Muted : DashboardPalette.Blend(DashboardPalette.Muted, BackColor, 0.45));
             if (Icon != IconKind.None)
-                IconPainter.Draw(e.Graphics, Icon, new Rectangle(10, (Height - 16) / 2, 16, 16), accent);
-            int tx = Icon != IconKind.None ? 34 : 16;
-            if (!string.IsNullOrEmpty(Description))
+            {
+                int isz = card ? 20 : 16;
+                IconPainter.Draw(e.Graphics, Icon, new Rectangle(card ? 12 : 10, (Height - isz) / 2, isz, isz), accent);
+            }
+            int tx = Icon != IconKind.None ? (card ? 40 : 34) : 16;
+            if (card)
             {
                 Rectangle titleRect = new Rectangle(tx, 4, Width - tx - 8, 21);
                 Rectangle detailRect = new Rectangle(tx, 25, Width - tx - 8, Height - 27);
                 TextRenderer.DrawText(e.Graphics, Text, titleFont, titleRect, titleColor,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
-                TextRenderer.DrawText(e.Graphics, Description, detailFont, detailRect,
-                    Enabled ? DashboardPalette.Muted : DashboardPalette.Blend(DashboardPalette.Muted, BackColor, 0.45),
+                TextRenderer.DrawText(e.Graphics, Description, detailFont, detailRect, descColor,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
             }
             else
@@ -571,6 +841,18 @@ namespace PigTycoon
                 Rectangle focus = new Rectangle(5, 4, Width - 11, Height - 9);
                 ControlPaint.DrawFocusRectangle(e.Graphics, focus, titleColor, BackColor);
             }
+        }
+
+        private static System.Drawing.Drawing2D.GraphicsPath RoundRect(Rectangle r, int rad)
+        {
+            System.Drawing.Drawing2D.GraphicsPath p = new System.Drawing.Drawing2D.GraphicsPath();
+            int d = rad * 2;
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
         }
     }
 
@@ -1243,7 +1525,7 @@ namespace PigTycoon
             kHerd.Icon = IconKind.Pig;
             kNet.Icon = IconKind.Scale;
             kPrice.Icon = IconKind.Chart;
-            kSeason.Icon = IconKind.Leaf;
+            kSeason.Icon = IconKind.Blossom;
 
             KpiCard[] ks = new KpiCard[] { kMoney, kHerd, kNet, kPrice, kSeason };
             for (int i = 0; i < ks.Length; i++)
@@ -1991,7 +2273,7 @@ namespace PigTycoon
                 Color tint = p.Info.Tint;
                 int cy = e.CellBounds.Top + e.CellBounds.Height / 2;
                 int bx = e.CellBounds.Left + 6;
-                IconPainter.DrawPigFace(e.Graphics, new Rectangle(bx, cy - 9, 20, 18), tint, p.Sick);
+                IconPainter.DrawPigSide(e.Graphics, new Rectangle(bx, cy - 9, 22, 18), tint, p.Sick);
                 bool sel0 = (e.State & DataGridViewElementStates.Selected) != 0;
                 Color tc0 = sel0 ? e.CellStyle.SelectionForeColor : e.CellStyle.ForeColor;
                 Rectangle tr0 = new Rectangle(e.CellBounds.X + 30, e.CellBounds.Y + 1, e.CellBounds.Width - 36, e.CellBounds.Height - 2);
