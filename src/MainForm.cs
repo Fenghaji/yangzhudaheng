@@ -456,6 +456,7 @@ namespace PigTycoon
         private DateTime lastAutoSaveCheck = DateTime.Now;
 
         private Label lblClock, lblClean, lblEmpty;
+        private Label lblSeason;
         private Label lblTableSum;
         private Label lblStageName, lblStageSub, lblStageGoal;
         private StatCard cMoney, cFeed, cRep, cPen, cPrice, cEvent;
@@ -584,6 +585,16 @@ namespace PigTycoon
             lblClock.Anchor = AnchorStyles.Top;
             header.Controls.Add(lblClock);
 
+            // 季节与年份：时钟下方一行小字，换季时一眼能看到
+            lblSeason = new Label();
+            lblSeason.Text = "第1年 · 春季";
+            lblSeason.Font = F(8.5f, FontStyle.Regular);
+            lblSeason.ForeColor = Color.FromArgb(150, 200, 160);
+            lblSeason.AutoSize = true;
+            lblSeason.Location = new Point(430, 50);
+            lblSeason.Anchor = AnchorStyles.Top;
+            header.Controls.Add(lblSeason);
+
             int bx = 640;
             Button bSpeed1 = MakeHeaderBtn("1×", bx, 20);
             Button bSpeed2 = MakeHeaderBtn("2×", bx + 52, 20);
@@ -629,6 +640,7 @@ namespace PigTycoon
                 bSpeed4.Left = speedLeft + 104;
                 btnPause.Left = speedLeft + 164;
                 lblClock.Left = Math.Max(300, speedLeft - 190);
+                lblSeason.Left = lblClock.Left;
             });
 
             BuildLeft(left);
@@ -748,6 +760,7 @@ namespace PigTycoon
             Button bWaste = MakeChip("环保", delegate { OpenManure(); }, Color.FromArgb(160, 190, 120));
             Button bDay = MakeChip("日报", delegate { OpenDaily(); }, DashboardPalette.Secondary);
             Button bAch = MakeChip("成就", delegate { OpenAchievements(); }, DashboardPalette.Opportunity);
+            Button bFin = MakeChip("金融", delegate { OpenFinance(); }, Color.FromArgb(240, 190, 90));
 
             nav.Controls.Add(bOffer, 0, 0);
             nav.Controls.Add(bEpi, 1, 0);
@@ -758,6 +771,7 @@ namespace PigTycoon
             nav.Controls.Add(bWaste, 1, 1);
             nav.Controls.Add(bDay, 2, 1);
             nav.Controls.Add(bAch, 3, 1);
+            nav.Controls.Add(bFin, 4, 1);
 
             host.Controls.Add(bar);
         }
@@ -1161,6 +1175,8 @@ namespace PigTycoon
         private void RefreshInner()
         {
             lblClock.Text = Cfg.DayTime(g.Ticks) + "   " + (paused ? "[已暂停]" : "");
+            lblSeason.Text = g.SeasonClock + (g.Hvac > 0 ? "  ·  环控 Lv." + g.Hvac : "");
+            lblSeason.ForeColor = g.SeasonIndex == 1 || g.SeasonIndex == 3 ? Color.FromArgb(232, 176, 96) : Color.FromArgb(150, 200, 160);
             cMoney.Val.Text = Cfg.Money(g.Money);
             cFeed.Val.Text = g.Feed.ToString("N1") + " 公斤";
             cFeed.Cap.Text = "饲料库存  ·  " + g.RecipeShort;
@@ -1256,6 +1272,12 @@ namespace PigTycoon
                 cEvent.Val.Text = g.CurrentPurchaseType.Name + "（剩 " + g.PurchaseDaysLeft + " 天）";
                 cEvent.Val.ForeColor = Color.FromArgb(150, 205, 190);
             }
+            else if (g.LoanOverdueDays >= 10)
+            {
+                cEvent.Cap.Text = "当前事件  ·  贷款欠息";
+                cEvent.Val.Text = "欠息 " + g.LoanOverdueDays + "/" + Cfg.LoanOverdueLimit + " 天，满期银行强平";
+                cEvent.Val.ForeColor = Color.FromArgb(240, 130, 115);
+            }
             else
             {
                 cEvent.Cap.Text = "当前事件";
@@ -1263,7 +1285,7 @@ namespace PigTycoon
                 cEvent.Val.ForeColor = Color.FromArgb(150, 160, 150);
             }
 
-            cEvent.Highlight = g.Disease != null || g.CoverupDaysLeft > 0;
+            cEvent.Highlight = g.Disease != null || g.CoverupDaysLeft > 0 || g.LoanOverdueDays >= 10;
             cRep.Highlight = g.Reputation < 40;
 
             if (lblTableSum != null)

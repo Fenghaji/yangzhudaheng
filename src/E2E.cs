@@ -102,6 +102,18 @@ namespace PigTycoon
             g1.DiseaseId = "fmd";
             g1.DiseaseDaysLeft = 3;
             g1.DiseaseTotalDays = 5;
+            // v2.0 金融：环控 / 贷款 / 期货 / 保险，确认都能存能读
+            g1.Hvac = 2;
+            g1.PenInvested = 11000;
+            g1.LoanPrincipal = 4000;
+            g1.LoanOverdueDays = 2;
+            g1.LoanTotalBorrowed = 6000;
+            g1.LoanTotalInterest = 12.5;
+            FuturesContract e2f = new FuturesContract();
+            e2f.Id = 800; e2f.Kg = 500; e2f.LockedPrice = 19.8; e2f.DaysLeft = 15; e2f.Margin = 1485; e2f.OpenPrice = 19.5;
+            g1.Futures.Add(e2f);
+            g1.InsTotalPremium = 24; g1.InsTotalPay = 600; g1.InsPayouts = 1;
+            g1.Pigs[0].InsuredDaysLeft = 30;
 
             double priceBefore = g1.MarketPrice;
             int reportsBefore = g1.Reports.Count;
@@ -135,6 +147,10 @@ namespace PigTycoon
             C("存档含隔离栏", txt.Contains("隔离栏=1"), null);
             C("存档含疫病病种", txt.Contains("疫病=fmd"), null);
             C("存档含疫病天数", txt.Contains("疫病剩余=3"), null);
+            C("存档含环控", txt.Contains("环控=2"), null);
+            C("存档含贷款本金", txt.Contains("贷款本金=4000"), null);
+            C("存档含期货段", txt.Contains("[期货]"), null);
+            C("存档含保险账本", txt.Contains("保险累计保费=24"), null);
 
             int pigsBefore = g1.Pigs.Count;
             string firstPig = g1.Pigs[0].Name;
@@ -170,6 +186,14 @@ namespace PigTycoon
                 g2.Disinfect.ToString("0.#") + "/" + g2.Vaccine.ToString("0.#") + "/" + g2.Suit.ToString("0.#") + "/" + g2.TestKit.ToString("0.#"));
             C("防控设施被恢复", g2.BioIsolate && !g2.BioLockdown, null);
             C("疫病状态被恢复", g2.DiseaseId == "fmd" && g2.DiseaseDaysLeft == 3 && g2.Disease != null, g2.DiseaseId + " " + g2.DiseaseDaysLeft);
+            C("环控被恢复", g2.Hvac == 2, g2.Hvac.ToString());
+            C("贷款被恢复", Math.Abs(g2.LoanPrincipal - 4000) < 0.01 && g2.LoanOverdueDays == 2, g2.LoanPrincipal.ToString("0"));
+            C("猪圈投入被恢复", Math.Abs(g2.PenInvested - 11000) < 0.01, g2.PenInvested.ToString("0"));
+            C("期货合约被恢复", g2.Futures.Count == 1 && g2.Futures[0].DaysLeft == 15 && Math.Abs(g2.Futures[0].LockedPrice - 19.8) < 0.001,
+                g2.Futures.Count + " 份");
+            C("保险账本被恢复", g2.InsPayouts == 1 && Math.Abs(g2.InsTotalPay - 600) < 0.01, g2.InsPayouts.ToString());
+            C("猪保期被恢复", g2.Pigs.Count > 0 && Math.Abs(g2.Pigs[0].InsuredDaysLeft - 30) < 0.01,
+                g2.Pigs.Count > 0 ? g2.Pigs[0].InsuredDaysLeft.ToString("0.0") : "none");
             f2.Close(); f2.Dispose();
             Application.DoEvents();
 

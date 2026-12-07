@@ -20,6 +20,8 @@ namespace PigTycoon
         public double VaxDaysLeft;
         // 这笔猪是合同猪，被合同的保底价锁住了，得等企业来拉
         public bool Reserved;
+        // 政策性育肥猪保险剩余天数（0 = 没投保）；投保后头 3 天是观察期，死了不赔
+        public double InsuredDaysLeft;
 
         // ---- 个体化：性格、遗传基因、健康档案（V1.7 起在 UI 里真正起作用的先放这里） ----
         // 性格：0 温顺 / 1 急躁 / 2 贪吃 / 3 结实，各自在长势、掉膘、抗病上有不同的偏向

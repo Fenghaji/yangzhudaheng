@@ -304,7 +304,51 @@ namespace PigTycoon
         public const double StartFeed = 100.0;
         public const double BaseFeedPrice = 3.5;
         public const int MaxOfflineHours = 8;
-        public const string Version = "1.9";
+        public const string Version = "2.0";
+
+        // ---- 四季：1 游戏年 = 160 天（与猪周期同长），每季 40 天 ----
+        // 现实锚点：猪最适 18~22℃，>28℃ 热应激减食，冬季呼吸道与腹泻高发
+        public const int SeasonDays = 40;
+        public static readonly string[] SeasonName = new string[] { "春", "夏", "秋", "冬" };
+        // 每季：长势 / 发病 / 料耗 / 饥饿下降 / 清洁度下降
+        public static readonly double[] SeasonGrowth = new double[] { 1.00, 0.90, 1.05, 0.95 };
+        public static readonly double[] SeasonSick = new double[] { 1.15, 1.00, 0.95, 1.20 };
+        public static readonly double[] SeasonFeed = new double[] { 1.00, 1.00, 1.00, 1.10 };
+        public static readonly double[] SeasonHunger = new double[] { 1.00, 1.15, 1.00, 1.00 };
+        public static readonly double[] SeasonClean = new double[] { 1.00, 1.10, 1.00, 1.00 };
+        // 秋收新粮：玉米/麦麸的目标价下探
+        public const double AutumnCornDip = 0.92;
+        // 冬季腊味季：腊肉售价加成（v2.2 深加工挂钩）
+        public const double WinterCureMul = 1.15;
+        // 环控设备（通风+保温一体）：每级把夏/冬的长势与料耗惩罚拉回 1/3
+        public static readonly int[] HvacPrice = new int[] { 4000, 12000, 30000 };
+
+        // ---- 银行贷款：助农经营贷年化 6%，游戏年 160 天 → 日利率 0.000375 ----
+        public const double LoanYearRate = 0.06;
+        public const double LoanDailyRate = LoanYearRate / 160.0;
+        public static readonly double[] LoanStageCap = new double[] { 20000, 80000, 300000 };
+        public const double LoanCollateralPen = 0.6;    // 猪圈累计投入的可抵押比例
+        public const double LoanCollateralHerd = 0.5;   // 存栏市值的可抵押比例
+        public const int LoanOverdueLimit = 30;         // 连欠 30 天利息 → 强制平仓
+        public const double LoanForceMul = 0.85;        // 强平出栏按市价 85%
+        public const double LoanDefaultRep = 8.0;       // 强平后仍欠债的声誉损失
+
+        // ---- 生猪期货：大商所 LH 16 吨/手、保证金 8~15%；游戏压缩为 500kg/手、15% ----
+        public const double FutKgPerLot = 500.0;
+        public const double FutMarginRate = 0.15;
+        public const double FutBasis = 0.03;            // 开仓基差 ±3%
+        public const double FutBreachRate = 0.25;       // 交割缺口违约金 = 缺口kg×锁价×25%
+        public const double FutBreachRep = 5.0;
+        public const int FutMaxPositions = 3;
+        public static readonly int[] FutDays = new int[] { 20, 40 };
+
+        // ---- 政策性育肥猪保险：现实保费 ¥20~40/头、财政补 70~80%、保额 ¥800~1000 ----
+        // 游戏取农户自缴 ¥8/头、保额 ¥600/头、保期 40 天（一茬育肥）、观察期 3 天
+        public const double InsPremium = 8.0;
+        public const double InsCover = 600.0;
+        public const double InsDays = 40.0;
+        public const double InsWaitDays = 3.0;
+        public const double InsMinRatio = 0.3;
 
         // ---- 肉价行情：现在走「猪周期」，峰谷各约 40 天，整天数 160 天 ----
         public const double MarketMin = 0.55;
@@ -740,6 +784,10 @@ public static PurchaseType GetPurchaseType(string id)
             new AchInfo("born5", "多子多福", "累计产仔 5 头"),
             new AchInfo("breed1", "牵线搭桥", "手动完成一次配种"),
             new AchInfo("steady", "稳健经营", "累计出栏 20 头且零死亡"),
+            new AchInfo("year1", "一年之计", "猪场经营满一个游戏年（160 天）"),
+            new AchInfo("hedge1", "第一份套保", "完成一次生猪期货交割"),
+            new AchInfo("inspay", "第一笔理赔", "拿到一次政策性保险赔付"),
+            new AchInfo("debtfree", "无债一身轻", "借过银行贷款并全额还清"),
         };
 
         // ---- 生长三段：保育期最快，育肥后期料肉比变差、增重放缓 ----

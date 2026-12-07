@@ -138,6 +138,16 @@ namespace PigTycoon
             }
         }
 
+        private void OpenFinance()
+        {
+            using (FinanceDialog d = new FinanceDialog(g, After()))
+            {
+                d.ShowDialog(this);
+            }
+            RefreshAll();
+            FlushLog();
+        }
+
         // 事件卡不弹模态框：ShowDialog 会开一层嵌套消息循环，关主窗时计时器仍在这层循环里跑，
         // 撞上已经释放的 MainForm 就是这个崩溃的来源。改成窗边对话框 + 主窗体主动暂停，
         // 拿到的是和模态一样的「不选完日子不走」，但生命周期只有一个消息循环管着。

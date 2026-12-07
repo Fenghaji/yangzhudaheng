@@ -147,10 +147,10 @@ namespace PigTycoon
 
             List<ActionButton> chips = new List<ActionButton>();
             for (int i = 0; i < acts.Count; i++) if (acts[i].Width == 66 || acts[i].Width == 76) chips.Add(acts[i]);
-            Check("中心栏有九个入口按钮", chips.Count == 9, chips.Count + " 个");
+            Check("中心栏有十个入口按钮", chips.Count == 10, chips.Count + " 个");
             string chipText = "";
             for (int i = 0; i < chips.Count; i++) chipText += chips[i].Text + " ";
-            Check("入口按钮含防疫/收猪/配种/日报/成就/生意/事件卡/选址/环保", chipText.Contains("防疫") && chipText.Contains("收猪") && chipText.Contains("配种") && chipText.Contains("日报") && chipText.Contains("成就") && chipText.Contains("生意") && chipText.Contains("事件卡") && chipText.Contains("选址") && chipText.Contains("环保"), chipText.Trim());
+            Check("入口按钮含防疫/收猪/配种/日报/成就/生意/事件卡/选址/环保/金融", chipText.Contains("防疫") && chipText.Contains("收猪") && chipText.Contains("配种") && chipText.Contains("日报") && chipText.Contains("成就") && chipText.Contains("生意") && chipText.Contains("事件卡") && chipText.Contains("选址") && chipText.Contains("环保") && chipText.Contains("金融"), chipText.Trim());
 
             List<SparkPanel> sparks = All<SparkPanel>(f);
             Check("行情卡带走势图", sparks.Count == 1, sparks.Count + " 个");
@@ -158,7 +158,7 @@ namespace PigTycoon
             int describedActions = 0;
             int lastActionBottom = 0;
             Control actionHost = null;
-            bool chipGrid = chips.Count == 9;
+            bool chipGrid = chips.Count == 10;
             for (int i = 0; i < acts.Count; i++)
             {
                 if (!string.IsNullOrEmpty(acts[i].Description))
@@ -188,7 +188,7 @@ namespace PigTycoon
                 if (buttons[i].Text == "存档") saveButton = buttons[i];
                 if (buttons[i].Text == "1×") firstSpeed = buttons[i];
             }
-            for (int i = 0; i < labels.Count; i++) if (labels[i].Text.StartsWith("第")) { clockLabel = labels[i]; break; }
+            for (int i = 0; i < labels.Count; i++) if (labels[i].Text.StartsWith("第") && labels[i].Text.Contains("天")) { clockLabel = labels[i]; break; }
             Size normalSize = f.Size;
             f.Size = f.MinimumSize;
             Application.DoEvents();
@@ -199,7 +199,7 @@ namespace PigTycoon
             bool chipsInside = true;
             for (int i = 0; i < chips.Count; i++)
                 if (chips[i].Left < 0 || chips[i].Top < 0 || chips[i].Right > chips[i].Parent.ClientSize.Width || chips[i].Bottom > chips[i].Parent.ClientSize.Height) chipsInside = false;
-            Check("最小窗口下九个入口均完整可见", chipsInside, null);
+            Check("最小窗口下十个入口均完整可见", chipsInside, null);
             f.Size = normalSize;
             Application.DoEvents();
 
@@ -470,6 +470,20 @@ namespace PigTycoon
                 string mshot = Shot(md, "manure.png");
                 Check("环保对话框可渲染", new System.IO.FileInfo(mshot).Length > 8000, mshot);
                 md.Close();
+
+                // ---- 金融：贷款 / 期货 / 保险三张卡 ----
+                FinanceDialog fnd = new FinanceDialog(fg, null);
+                fnd.CreateControl(); fnd.Show(); Application.DoEvents();
+                Check("金融对话框打开", fnd.IsHandleCreated, null);
+                List<Label> fnl = All<Label>(fnd);
+                string finText = "";
+                for (int i = 0; i < fnl.Count; i++) finText += fnl[i].Text + "|";
+                Check("金融对话框列出贷款/期货/保险", finText.Contains("银行助农贷款") && finText.Contains("生猪期货") && finText.Contains("政策性育肥猪保险"), null);
+                List<Button> fnb = All<Button>(fnd);
+                Check("金融对话框有借款/开仓/投保按钮", fnb.Count >= 8, fnb.Count + " 个");
+                string fnshot = Shot(fnd, "finance.png");
+                Check("金融对话框可渲染", new System.IO.FileInfo(fnshot).Length > 8000, fnshot);
+                fnd.Close();
 
                 // ---- 防疫中心 ----
                 g.Money = 200000;

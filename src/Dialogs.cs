@@ -351,7 +351,7 @@ namespace PigTycoon
         private List<Button> btns = new List<Button>();
 
         public FacilityDialog(GameState g, Action after)
-            : base(g, after, "设施升级", 640, 500)
+            : base(g, after, "设施升级", 640, 584)
         {
             info = Line("", 9.5f, Color.FromArgb(242, 193, 78), true);
             Body.Controls.Add(info);
@@ -361,10 +361,11 @@ namespace PigTycoon
                 "自动投喂，猪不会再饿着（每级提高自动补料目标）",
                 "自动清粪，缓解清洁度下滑",
                 "提高治病的性价比，并降低发病率",
-                "降低被偷猪的概率，满级可完全防住"
+                "降低被偷猪的概率，满级可完全防住",
+                "通风+保温：缓解夏季热应激与冬季冷应激（每级拉回 1/3 惩罚）"
             };
 
-            for (int k = 0; k < 4; k++)
+            for (int k = 0; k < 5; k++)
             {
                 int kind = k;
                 Panel card = Card(76);
@@ -398,7 +399,7 @@ namespace PigTycoon
         private void UpdateAll()
         {
             info.Text = "现金 " + Cfg.Money(G.Money);
-            for (int k = 0; k < 4; k++)
+            for (int k = 0; k < 5; k++)
             {
                 int lv = G.GetLevel(k);
                 int[] prices = G.PriceTable(k);
@@ -1270,6 +1271,129 @@ namespace PigTycoon
             if (G.ColdKg > 1) { btns[2].Text = "全部出货"; btns[2].Enabled = true; }
             else if (G.SlaughterLv >= Cfg.ColdPrice.Length) { btns[2].Text = "已满级"; btns[2].Enabled = false; }
             else { btns[2].Text = "扩建 " + Cfg.Money(G.ColdUpgradePrice); btns[2].Enabled = G.Money >= G.ColdUpgradePrice; }
+        }
+    }
+
+    // v2.0 金融：贷款 / 期货套保 / 政策性保险，一页三张卡
+    public class FinanceDialog : DarkDialog
+    {
+        private Label info;
+        private Label loanInfo, futInfo, insInfo;
+        private Button bBorrow5, bBorrow10, bRepayHalf, bRepayAll;
+        private Button bFut20, bFut40, bInsure;
+        private Timer refresh;
+
+        public FinanceDialog(GameState g, Action after)
+            : base(g, after, "金融 · 贷款 / 期货 / 保险", 720, 660)
+        {
+            info = Line("", 9.5f, Color.FromArgb(242, 193, 78), true);
+            Body.Controls.Add(info);
+
+            Panel loan = Card(150);
+            Put(loan, "银行助农贷款", 20, 8, 10.5f, Color.FromArgb(232, 240, 228), true);
+            Put(loan, "年化 6%（游戏年 160 天），额度看猪圈投入与存栏市值；欠息 30 天银行强制出栏抵债", 20, 30, 8.5f, Color.FromArgb(140, 150, 140), false);
+            loanInfo = Put(loan, "", 20, 52, 9f, Color.FromArgb(200, 214, 200), false);
+            bBorrow5 = Button(loan, "借 ¥5,000", 20, 100, 120, 34, delegate { DoBorrow(5000); }, Color.FromArgb(46, 92, 52));
+            bBorrow10 = Button(loan, "借 ¥10,000", 150, 100, 120, 34, delegate { DoBorrow(10000); }, Color.FromArgb(46, 92, 52));
+            bRepayHalf = Button(loan, "还一半", ContentWidth - 270, 100, 110, 34, delegate { DoRepay(true); }, Color.FromArgb(70, 86, 110));
+            bRepayAll = Button(loan, "全部还清", ContentWidth - 150, 100, 130, 34, delegate { DoRepay(false); }, Color.FromArgb(70, 86, 110));
+            Body.Controls.Add(loan);
+
+            Panel fut = Card(190);
+            Put(fut, "生猪期货 · 卖出套保", 20, 8, 10.5f, Color.FromArgb(232, 240, 228), true);
+            Put(fut, "1 手 = 500kg 毛猪，保证金 15%；到期交达标猪按锁价结算，浮亏穿保证金会被强平", 20, 30, 8.5f, Color.FromArgb(140, 150, 140), false);
+            futInfo = Put(fut, "", 20, 52, 9f, Color.FromArgb(200, 214, 200), false);
+            bFut20 = Button(fut, "开 20 天 1 手", 20, 144, 140, 34, delegate { DoOpen(20); }, Color.FromArgb(96, 84, 52));
+            bFut40 = Button(fut, "开 40 天 1 手", 170, 144, 140, 34, delegate { DoOpen(40); }, Color.FromArgb(96, 84, 52));
+            Body.Controls.Add(fut);
+
+            Panel ins = Card(130);
+            Put(ins, "政策性育肥猪保险", 20, 8, 10.5f, Color.FromArgb(232, 240, 228), true);
+            Put(ins, "财政补贴后自缴 ¥8/头，保额 ¥600/头，保期 40 天；病猪拒保，投保头 3 天观察期不赔", 20, 30, 8.5f, Color.FromArgb(140, 150, 140), false);
+            insInfo = Put(ins, "", 20, 52, 9f, Color.FromArgb(200, 214, 200), false);
+            bInsure = Button(ins, "投保全部健康猪", ContentWidth - 200, 84, 180, 34, delegate { DoInsure(); }, Color.FromArgb(46, 92, 52));
+            Body.Controls.Add(ins);
+
+            FootButton("关闭", delegate { Close(); });
+            UpdateAll();
+
+            // 模态背后日子照走：利息、盯市、保期都在变，每秒刷一次
+            refresh = new Timer();
+            refresh.Interval = 1000;
+            refresh.Tick += new EventHandler(delegate(object s, EventArgs e) { if (!IsDisposed) UpdateAll(); });
+            refresh.Start();
+            FormClosed += new FormClosedEventHandler(delegate(object s, FormClosedEventArgs e) { refresh.Stop(); refresh.Dispose(); });
+        }
+
+        private void DoBorrow(double v)
+        {
+            string err = G.BorrowLoan(v);
+            if (err != null) { Warn(err); return; }
+            UpdateAll();
+            Changed();
+        }
+
+        private void DoRepay(bool half)
+        {
+            double v = half ? G.LoanPrincipal / 2.0 : G.LoanPrincipal;
+            string err = G.RepayLoan(v);
+            if (err != null) { Warn(err); return; }
+            UpdateAll();
+            Changed();
+        }
+
+        private void DoOpen(int days)
+        {
+            string err = G.OpenFuture(days, 1);
+            if (err != null) { Warn(err); return; }
+            UpdateAll();
+            Changed();
+        }
+
+        private void DoInsure()
+        {
+            string err = G.InsureAll();
+            if (err != null) { Warn(err); return; }
+            UpdateAll();
+            Changed();
+        }
+
+        private void UpdateAll()
+        {
+            info.Text = "现金 " + Cfg.Money(G.Money) + "   ·   " + G.SeasonClock + "   ·   " + G.SeasonHint();
+
+            string loan = "额度 " + Cfg.Money(G.LoanCap) + "   欠款 " + Cfg.Money(G.LoanPrincipal)
+                + "   日息约 " + Cfg.Money2(G.LoanPrincipal * Cfg.LoanDailyRate);
+            if (G.LoanOverdueDays > 0) loan += "   欠息 " + G.LoanOverdueDays + "/" + Cfg.LoanOverdueLimit + " 天";
+            if (G.LoanFrozen) loan += "   [已冻结]";
+            loanInfo.Text = loan;
+            loanInfo.ForeColor = G.LoanOverdueDays >= 10 || G.LoanFrozen ? Color.FromArgb(240, 130, 115) : Color.FromArgb(200, 214, 200);
+            bBorrow5.Enabled = G.LoanAvailable >= 5000;
+            bBorrow10.Enabled = G.LoanAvailable >= 10000;
+            bRepayHalf.Enabled = G.LoanPrincipal > 0 && G.Money > 0;
+            bRepayAll.Enabled = G.LoanPrincipal > 0 && G.Money >= G.LoanPrincipal;
+
+            string fut = "现价 " + Cfg.Money2(G.FutMarketPrice) + "/kg   在手 " + G.Futures.Count + "/" + Cfg.FutMaxPositions
+                + "   累计交割 " + G.FuturesDone + " · 违约 " + G.FuturesBreach + " · 强平 " + G.FuturesForced;
+            for (int i = 0; i < G.Futures.Count; i++)
+            {
+                FuturesContract f = G.Futures[i];
+                double pnl = (f.LockedPrice - G.FutMarketPrice) * f.Kg;
+                fut += "\r\n#" + f.Id + "  " + f.Kg.ToString("0") + "kg × " + Cfg.Money2(f.LockedPrice)
+                    + "   剩 " + f.DaysLeft + " 天   浮动盈亏 " + (pnl >= 0 ? "+" : "") + Cfg.Money(pnl);
+            }
+            futInfo.Text = fut;
+            double margin1 = Cfg.FutKgPerLot * G.FutMarketPrice * Cfg.FutMarginRate;
+            bFut20.Enabled = G.Futures.Count < Cfg.FutMaxPositions && G.Money >= margin1 * 0.97;
+            bFut40.Enabled = bFut20.Enabled;
+            bFut20.Text = "开 20 天 1 手（约 " + Cfg.Money(margin1) + "）";
+            bFut40.Text = "开 40 天 1 手（约 " + Cfg.Money(margin1) + "）";
+
+            int insurable = G.InsurableCount;
+            insInfo.Text = "已保 " + G.InsuredCount + " 头   可投 " + insurable + " 头   累计保费 " + Cfg.Money(G.InsTotalPremium)
+                + "   累计赔付 " + Cfg.Money(G.InsTotalPay) + "（" + G.InsPayouts + " 次）";
+            bInsure.Enabled = insurable > 0 && G.Money >= insurable * Cfg.InsPremium;
+            bInsure.Text = insurable > 0 ? "投保 " + insurable + " 头（" + Cfg.Money(insurable * Cfg.InsPremium) + "）" : "没有可投保的猪";
         }
     }
 

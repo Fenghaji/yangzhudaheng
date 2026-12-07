@@ -144,6 +144,35 @@ namespace PigTycoon
             sb.AppendLine("上报次数=" + g.ReportedCount.ToString());
             sb.AppendLine("扑杀头数=" + g.CulledCount.ToString());
             sb.AppendLine("被查处=" + g.CoverupCaught.ToString());
+                // v2.0 四季与金融：环控、猪圈投入、贷款、期货账本、保险账本
+                sb.AppendLine("环控=" + g.Hvac.ToString());
+                sb.AppendLine("猪圈投入=" + g.PenInvested.ToString("0.##", CultureInfo.InvariantCulture));
+                sb.AppendLine("贷款本金=" + g.LoanPrincipal.ToString("0.##", CultureInfo.InvariantCulture));
+                sb.AppendLine("贷款逾期=" + g.LoanOverdueDays.ToString());
+                sb.AppendLine("贷款冻结=" + (g.LoanFrozen ? "1" : "0"));
+                sb.AppendLine("贷款累计借=" + g.LoanTotalBorrowed.ToString("0.##", CultureInfo.InvariantCulture));
+                sb.AppendLine("贷款累计息=" + g.LoanTotalInterest.ToString("0.##", CultureInfo.InvariantCulture));
+                sb.AppendLine("期货交割=" + g.FuturesDone.ToString());
+                sb.AppendLine("期货违约=" + g.FuturesBreach.ToString());
+                sb.AppendLine("期货强平=" + g.FuturesForced.ToString());
+                sb.AppendLine("保险累计保费=" + g.InsTotalPremium.ToString("0.##", CultureInfo.InvariantCulture));
+                sb.AppendLine("保险累计赔付=" + g.InsTotalPay.ToString("0.##", CultureInfo.InvariantCulture));
+                sb.AppendLine("保险赔付次数=" + g.InsPayouts.ToString());
+                sb.AppendLine("季节记录=" + g.LastSeason.ToString());
+                sb.AppendLine("[期货]");
+                sb.AppendLine("# 编号|公斤|锁价|剩余天|保证金|开仓价");
+                if (g.Futures != null)
+                {
+                    for (int i = 0; i < g.Futures.Count; i++)
+                    {
+                        FuturesContract f = g.Futures[i];
+                        sb.AppendLine(f.Id.ToString() + "|" + f.Kg.ToString("0.##", CultureInfo.InvariantCulture) + "|" +
+                            f.LockedPrice.ToString("0.####", CultureInfo.InvariantCulture) + "|" + f.DaysLeft.ToString() + "|" +
+                            f.Margin.ToString("0.##", CultureInfo.InvariantCulture) + "|" +
+                            f.OpenPrice.ToString("0.####", CultureInfo.InvariantCulture));
+                    }
+                }
+                sb.AppendLine("[期货结束]");
                 sb.AppendLine("[报价]");
                 sb.AppendLine("# 类型|买家|收什么|位掩码|倍率|剩余天|总天数|最少头数|保底价");
                 if (g.Offers != null)
@@ -178,7 +207,8 @@ namespace PigTycoon
                         p.BodyGene.ToString("0.###", CultureInfo.InvariantCulture) + "|" +
                         p.MeatGene.ToString("0.###", CultureInfo.InvariantCulture) + "|" +
                         p.ParentId.ToString() + "|" + p.SireId.ToString() + "|" + p.PartnerId.ToString() + "|" +
-                        string.Join("/", p.HealthLog.ToArray()));
+                        string.Join("/", p.HealthLog.ToArray()) + "|" +
+                        p.InsuredDaysLeft.ToString("0.###", CultureInfo.InvariantCulture));
                 }
                 sb.AppendLine("[猪栏结束]");
                 sb.AppendLine("[日报]");
@@ -282,6 +312,7 @@ namespace PigTycoon
                 List<string> offerLines = new List<string>();
                 List<string> farmLines = new List<string>();
                 List<string> manureLines = new List<string>();
+                List<string> futLines = new List<string>();
                 int section = 0;
 
                 for (int i = 0; i < lines.Length; i++)
@@ -300,6 +331,8 @@ namespace PigTycoon
                     if (t == "[环保结束]") { section = 0; continue; }
                     if (t == "[报价]") { section = 4; continue; }
                     if (t == "[报价结束]") { section = 0; continue; }
+                    if (t == "[期货]") { section = 7; continue; }
+                    if (t == "[期货结束]") { section = 0; continue; }
                     if (t == "[日志]") { section = 2; continue; }
                     if (t == "[日志结束]") { section = 0; continue; }
                     if (t.StartsWith("#")) continue;
@@ -310,6 +343,7 @@ namespace PigTycoon
                     if (section == 4) { offerLines.Add(t); continue; }
                     if (section == 5) { farmLines.Add(t); continue; }
                     if (section == 6) { manureLines.Add(t); continue; }
+                    if (section == 7) { futLines.Add(t); continue; }
                     int eq = t.IndexOf('=');
                     if (eq > 0)
                     {
@@ -412,6 +446,10 @@ namespace PigTycoon
                         for (int k = 0; k < hl.Length && p.HealthLog.Count < 8; k++)
                             if (hl[k].Trim().Length > 0) p.HealthLog.Add(hl[k].Trim());
                     }
+                    // 第 22 列：政策性保险剩余天数（v2.0 起）
+                    if (parts.Length > 21) p.InsuredDaysLeft = Num2(parts[21], 0);
+                    if (p.InsuredDaysLeft < 0) p.InsuredDaysLeft = 0;
+                    if (p.InsuredDaysLeft > Cfg.InsDays) p.InsuredDaysLeft = Cfg.InsDays;
                     if (p.Personality < 0 || p.Personality >= Pig.TraitName.Length) p.Personality = 0;
                     if (p.GrowthGene <= 0) p.GrowthGene = 1.0;
                     if (p.BodyGene <= 0) p.BodyGene = 1.0;
@@ -510,6 +548,50 @@ namespace PigTycoon
                     if (f.Length >= 7) g.TotalFines = Int2(f[6], 0);
                     if (f.Length >= 8) g.TotalFinePay = Num2(f[7], 0);
                     if (g.ManureLv < 0 || g.ManureLv > Cfg.ManurePrice.Length) g.ManureLv = 0;
+                }
+                // v2.0 四季与金融：旧档没有这些行，读出来就是「没这门生意」
+                g.Hvac = Int(d, "环控", 0);
+                if (g.Hvac < 0) g.Hvac = 0;
+                if (g.Hvac > Cfg.HvacPrice.Length) g.Hvac = Cfg.HvacPrice.Length;
+                if (d.ContainsKey("猪圈投入")) g.PenInvested = Num(d, "猪圈投入", 0);
+                else
+                {
+                    // 旧档没记投入：按当前猪圈等级对应的扩建价累加估算
+                    double est = 0;
+                    for (int i = 0; i < g.PenLevel && i < Cfg.PenPrice.Length; i++) est += Cfg.PenPrice[i];
+                    g.PenInvested = est;
+                }
+                if (g.PenInvested < 0) g.PenInvested = 0;
+                g.LoanPrincipal = Num(d, "贷款本金", 0);
+                if (g.LoanPrincipal < 0) g.LoanPrincipal = 0;
+                g.LoanOverdueDays = Int(d, "贷款逾期", 0);
+                if (g.LoanOverdueDays < 0) g.LoanOverdueDays = 0;
+                g.LoanFrozen = d.ContainsKey("贷款冻结") && d["贷款冻结"] == "1";
+                g.LoanTotalBorrowed = Num(d, "贷款累计借", 0);
+                g.LoanTotalInterest = Num(d, "贷款累计息", 0);
+                g.FuturesDone = Int(d, "期货交割", 0);
+                g.FuturesBreach = Int(d, "期货违约", 0);
+                g.FuturesForced = Int(d, "期货强平", 0);
+                g.InsTotalPremium = Num(d, "保险累计保费", 0);
+                g.InsTotalPay = Num(d, "保险累计赔付", 0);
+                g.InsPayouts = Int(d, "保险赔付次数", 0);
+                g.LastSeason = d.ContainsKey("季节记录") ? Int(d, "季节记录", 0) : g.SeasonIndex;
+                if (g.LastSeason < 0 || g.LastSeason > 3) g.LastSeason = g.SeasonIndex;
+                for (int i = 0; i < futLines.Count; i++)
+                {
+                    string[] fp = futLines[i].Split('|');
+                    if (fp.Length < 5) continue;
+                    if (g.Futures.Count >= Cfg.FutMaxPositions) continue;
+                    FuturesContract f = new FuturesContract();
+                    int fid; if (!int.TryParse(fp[0], out fid)) continue;
+                    f.Id = fid;
+                    f.Kg = Num2(fp[1], 0);
+                    f.LockedPrice = Num2(fp[2], 0);
+                    f.DaysLeft = Int2(fp[3], 0);
+                    f.Margin = Num2(fp[4], 0);
+                    f.OpenPrice = fp.Length > 5 ? Num2(fp[5], f.LockedPrice) : f.LockedPrice;
+                    if (f.Kg <= 0 || f.LockedPrice <= 0 || f.DaysLeft <= 0 || f.Margin < 0) continue;
+                    g.Futures.Add(f);
                 }
             string ptype;
             if (d.TryGetValue("采购类型", out ptype) && ptype != null && ptype.Length > 0 && Cfg.GetPurchaseType(ptype) != null)

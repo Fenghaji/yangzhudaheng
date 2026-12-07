@@ -31,6 +31,17 @@ namespace PigTycoon
         public double Net { get { return Income - Expense; } }
     }
 
+    // 一份生猪期货空单：锁价锁量，到期交猪；保证金穿仓就强平
+    public class FuturesContract
+    {
+        public int Id;
+        public double Kg;            // 合约毛猪公斤数
+        public double LockedPrice;   // 锁定结算价 ¥/kg
+        public int DaysLeft;         // 距交割天数
+        public double Margin;        // 已交保证金
+        public double OpenPrice;     // 开仓时市价（算浮亏用）
+    }
+
     public class GameState
     {
         public double Ticks;
@@ -149,6 +160,23 @@ namespace PigTycoon
         public double TotalFinePay;
         public int CleanInspections;
 
+        // ---- v2.0 四季与金融 ----
+        public int Hvac;                 // 环控设备等级 0~3（通风+保温）
+        public double PenInvested;       // 猪圈累计投入（贷款抵押物之一）
+        public double LoanPrincipal;     // 贷款本金
+        public int LoanOverdueDays;      // 连续欠息天数
+        public bool LoanFrozen;          // 强平后仍欠债：冻结新借款
+        public double LoanTotalBorrowed; // 累计借过多少
+        public double LoanTotalInterest; // 累计付过多少利息（含滚入本金的）
+        public List<FuturesContract> Futures;   // 在手的期货空单
+        public int FuturesDone;          // 交割成功的合约数
+        public int FuturesBreach;        // 交割违约数
+        public int FuturesForced;        // 浮亏穿保证金被强平的合约数
+        public double InsTotalPremium;   // 保险累计自缴保费
+        public double InsTotalPay;       // 保险累计赔付
+        public int InsPayouts;           // 理赔次数
+        public int LastSeason;           // 上一次的季节索引，用来打换季日志
+
         public int NextId;
         public List<Pig> Pigs;
         public List<string> Logs;
@@ -235,6 +263,13 @@ namespace PigTycoon
             Reports = new List<DayReport>();
             ManureLv = 0;
             CheckDaysLeft = Cfg.ManureCheckEvery;
+            Hvac = 0;
+            PenInvested = 0;
+            LoanPrincipal = 0;
+            LoanOverdueDays = 0;
+            LoanFrozen = false;
+            Futures = new List<FuturesContract>();
+            LastSeason = 0;
             FarmVisited.Add("plain");
             AchDone = new List<string>();
             AchNew = new List<string>();
@@ -1172,6 +1207,7 @@ namespace PigTycoon
             if (Money < price) return "扩建需要 " + Cfg.Money(price) + "，金币不足";
             Pay(price);
             PenLevel++;
+            PenInvested += price;
             AddLog("猪圈扩建完成，现在能养 " + Capacity + " 头猪");
             return null;
         }
@@ -1181,6 +1217,7 @@ namespace PigTycoon
             if (kind == 0) return Cfg.FeederPrice;
             if (kind == 1) return Cfg.CleanerPrice;
             if (kind == 2) return Cfg.ClinicPrice;
+            if (kind == 4) return Cfg.HvacPrice;
             return Cfg.SecurityPrice;
         }
 
@@ -1189,6 +1226,7 @@ namespace PigTycoon
             if (kind == 0) return AutoFeeder;
             if (kind == 1) return AutoClean;
             if (kind == 2) return Clinic;
+            if (kind == 4) return Hvac;
             return Security;
         }
 
@@ -1203,6 +1241,7 @@ namespace PigTycoon
             if (kind == 0) AutoFeeder++;
             else if (kind == 1) AutoClean++;
             else if (kind == 2) Clinic++;
+            else if (kind == 4) Hvac++;
             else Security++;
             string nm = FacilityName(kind);
             AddLog(nm + " 升到 Lv." + GetLevel(kind) + "（花费 " + Cfg.Money(price) + "）");
@@ -1214,11 +1253,323 @@ namespace PigTycoon
             if (kind == 0) return "自动喂料机";
             if (kind == 1) return "自动清粪机";
             if (kind == 2) return "兽医站";
+            if (kind == 4) return "环控设备";
             return "防盗监控";
         }
 
         // 最近落栏的猪崽（只有界面用得到）：产仔发生在一个 tick 里，界面上不一定正好看到那一帧
         public List<string> LastNursery = new List<string>();
+
+        // ================= v2.0 四季 =================
+        // 季节由总天数推导，不依赖 CyclePhase（它被肉价与料价共用，一天走两格）
+        public int SeasonIndex { get { return ((DayNumber - 1) / Cfg.SeasonDays) % 4; } }
+        public string SeasonName { get { return Cfg.SeasonName[SeasonIndex]; } }
+        public int YearNumber { get { return (DayNumber - 1) / (Cfg.SeasonDays * 4) + 1; } }
+        public string SeasonClock { get { return "第" + YearNumber + "年 · " + SeasonName + "季"; } }
+
+        // 环控每级把夏/冬的惩罚拉回 1/3：长势惩罚是 <1，料耗/饥饿惩罚是 >1，都往 1 拉；
+        // 春秋的红利（>1 的长势）不动——环控管的是冷热应激，不是催长
+        public double HvacKeep { get { double k = 1.0 - Hvac / 3.0; return k < 0 ? 0 : k; } }
+        private double HvacFix(double m)
+        {
+            int s = SeasonIndex;
+            if (s != 1 && s != 3) return m;
+            return 1.0 + (m - 1.0) * HvacKeep;
+        }
+        public double SeasonGrowthMul { get { return HvacFix(Cfg.SeasonGrowth[SeasonIndex]); } }
+        public double SeasonFeedMul { get { return HvacFix(Cfg.SeasonFeed[SeasonIndex]); } }
+        public double SeasonHungerMul { get { return HvacFix(Cfg.SeasonHunger[SeasonIndex]); } }
+        public double SeasonSickMul { get { return Cfg.SeasonSick[SeasonIndex]; } }
+        public double SeasonCleanMul { get { return Cfg.SeasonClean[SeasonIndex]; } }
+
+        public string SeasonHint()
+        {
+            int s = SeasonIndex;
+            if (s == 0) return "春季疫病活跃，发病 ×1.15，防疫别松";
+            if (s == 1) return "夏季热应激：长势 ×0.90、饿得快，环控能缓解";
+            if (s == 2) return "秋季贴膘：长势 ×1.05，新粮上市料价下探";
+            return "冬季冷应激：发病 ×1.20、料耗 ×1.10，环控能缓解";
+        }
+
+        // ================= v2.0 银行贷款 =================
+        public double HerdValue
+        {
+            get
+            {
+                double v = 0;
+                for (int i = 0; i < Pigs.Count; i++) v += SellValue(Pigs[i]);
+                return v;
+            }
+        }
+
+        // 额度 = min(阶段上限, 猪圈投入×0.6 + 存栏市值×0.5)：抵押物决定能借多少
+        public double LoanCap
+        {
+            get
+            {
+                double collateral = PenInvested * Cfg.LoanCollateralPen + HerdValue * Cfg.LoanCollateralHerd;
+                double cap = Cfg.LoanStageCap[Stage];
+                return Math.Min(cap, collateral);
+            }
+        }
+
+        public double LoanAvailable
+        {
+            get
+            {
+                if (LoanFrozen) return 0;
+                double left = LoanCap - LoanPrincipal;
+                return left > 0 ? left : 0;
+            }
+        }
+
+        public string BorrowLoan(double amount)
+        {
+            if (LoanFrozen) return "贷款被冻结：先把本金还到额度以内";
+            if (amount <= 0) return "借款金额要大于 0";
+            if (amount > LoanAvailable + 0.01) return "额度不够：当前最多还能借 " + Cfg.Money(LoanAvailable);
+            LoanPrincipal += amount;
+            LoanTotalBorrowed += amount;
+            Money += amount;   // 借款不是经营收入，不进日报收入
+            AddLog("【金融】银行放款 " + Cfg.Money(amount) + "，年化 " + (Cfg.LoanYearRate * 100).ToString("0") + "%，当前欠 " + Cfg.Money(LoanPrincipal));
+            return null;
+        }
+
+        public string RepayLoan(double amount)
+        {
+            if (LoanPrincipal <= 0) return "没有欠银行的贷款";
+            if (amount <= 0) return "还款金额要大于 0";
+            if (amount > Money) return "现金不够还款";
+            if (amount > LoanPrincipal) amount = LoanPrincipal;
+            Money -= amount;   // 还本不是经营支出
+            LoanPrincipal -= amount;
+            if (LoanPrincipal <= 0.01)
+            {
+                LoanPrincipal = 0;
+                LoanOverdueDays = 0;
+                LoanFrozen = false;
+                AddLog("【金融】贷款结清，无债一身轻");
+            }
+            else
+            {
+                AddLog("【金融】还款 " + Cfg.Money(amount) + "，还欠 " + Cfg.Money(LoanPrincipal));
+                if (LoanFrozen && LoanPrincipal <= LoanCap) LoanFrozen = false;
+            }
+            CheckAchievements();
+            return null;
+        }
+
+        // 每日计息：现金够就扣息；不够就利滚利记逾期；连欠 30 天银行强平出栏抵债
+        private void WalkLoan()
+        {
+            if (LoanPrincipal <= 0) return;
+            double interest = LoanPrincipal * Cfg.LoanDailyRate;
+            LoanTotalInterest += interest;
+            if (Money >= interest)
+            {
+                Pay(interest);
+                LoanOverdueDays = 0;
+            }
+            else
+            {
+                LoanPrincipal += interest;
+                LoanOverdueDays++;
+                if (LoanOverdueDays == 10) AddLog("【金融】利息已滚入本金，连续欠息 " + LoanOverdueDays + " 天，满 " + Cfg.LoanOverdueLimit + " 天银行会强制出栏抵债");
+            }
+            if (LoanOverdueDays < Cfg.LoanOverdueLimit) return;
+
+            // 强制平仓：按市价 85% 出栏达标猪（不受环保整顿限制，银行有处置权）
+            double got = 0;
+            int n = 0;
+            for (int i = Pigs.Count - 1; i >= 0; i--)
+            {
+                Pig p = Pigs[i];
+                if (!p.IsMature || p.Reserved) continue;
+                double v = SellValue(p) * Cfg.LoanForceMul;
+                Pigs.RemoveAt(i);
+                ContractPigs.Remove(p.Id);
+                got += v;
+                n++;
+                TotalSold++;
+                daySold++;
+                if (LoanPrincipal - got <= 0) break;
+            }
+            if (got > 0)
+            {
+                Earn(got);
+                TotalEarned += got;
+                double repay = Math.Min(got, LoanPrincipal);
+                LoanPrincipal -= repay;
+                // 强平所得超出欠款的部分留在现金里（Earn 已全额入账），这里只冲本金
+            }
+            LoanOverdueDays = 0;
+            if (LoanPrincipal <= 0.01)
+            {
+                LoanPrincipal = 0;
+                LoanFrozen = false;
+                AddLog("【金融】银行强制出栏 " + n + " 头抵债，贷款结清");
+            }
+            else
+            {
+                LoanFrozen = true;
+                Reputation -= Cfg.LoanDefaultRep;
+                if (Reputation < 0) Reputation = 0;
+                AddLog("【金融】强制出栏 " + n + " 头仍不够抵债，还欠 " + Cfg.Money(LoanPrincipal) + "，声誉 -" + Cfg.LoanDefaultRep.ToString("0") + "，新借款被冻结");
+            }
+            CheckAchievements();
+        }
+
+        // ================= v2.0 生猪期货（卖出套保） =================
+        // 期货市场价不含声誉议价：匿名市场，只跟行情走
+        public double FutMarketPrice { get { return Cfg.PricePerKgBase * MarketPrice; } }
+
+        public double FutFloatLoss(FuturesContract f)
+        {
+            double loss = (FutMarketPrice - f.LockedPrice) * f.Kg;
+            return loss > 0 ? loss : 0;
+        }
+
+        public string OpenFuture(int days, int lots)
+        {
+            if (lots <= 0) return "手数要大于 0";
+            bool valid = false;
+            for (int i = 0; i < Cfg.FutDays.Length; i++) if (Cfg.FutDays[i] == days) valid = true;
+            if (!valid) return "只有 20 天和 40 天两种合约";
+            if (Futures.Count >= Cfg.FutMaxPositions) return "在手合约最多 " + Cfg.FutMaxPositions + " 份";
+            double kg = lots * Cfg.FutKgPerLot;
+            double basis = (Rnd.NextDouble() - 0.5) * 2.0 * Cfg.FutBasis;
+            double locked = FutMarketPrice * (1.0 + basis);
+            double margin = kg * locked * Cfg.FutMarginRate;
+            if (Money < margin) return "保证金不够：这份合约要 " + Cfg.Money(margin);
+            Pay(margin);
+            FuturesContract f = new FuturesContract();
+            f.Id = NextId++;
+            f.Kg = kg;
+            f.LockedPrice = locked;
+            f.DaysLeft = days;
+            f.Margin = margin;
+            f.OpenPrice = FutMarketPrice;
+            Futures.Add(f);
+            AddLog("【金融】卖出套保 " + lots + " 手（" + kg.ToString("0") + "kg），锁价 " + Cfg.Money2(locked) + "/kg，" + days + " 天后交割，保证金 " + Cfg.Money(margin));
+            return null;
+        }
+
+        // 每日盯市：浮亏穿保证金就强平；到期交割凑不够猪算违约
+        private void WalkFutures()
+        {
+            for (int i = Futures.Count - 1; i >= 0; i--)
+            {
+                FuturesContract f = Futures[i];
+                if (FutFloatLoss(f) >= f.Margin)
+                {
+                    Futures.RemoveAt(i);
+                    FuturesForced++;
+                    AddLog("【金融】行情涨破保证金，套保合约被强平，亏掉保证金 " + Cfg.Money(f.Margin) + "（锁价 " + Cfg.Money2(f.LockedPrice) + "，现价 " + Cfg.Money2(FutMarketPrice) + "）");
+                    continue;
+                }
+                f.DaysLeft--;
+                if (f.DaysLeft > 0) continue;
+
+                Futures.RemoveAt(i);
+                // 交割：挑达标且未被合同锁定的猪凑公斤数；凑不够就违约，猪退回栏里
+                double need = f.Kg;
+                double got = 0;
+                List<Pig> picked = new List<Pig>();
+                for (int j = Pigs.Count - 1; j >= 0; j--)
+                {
+                    Pig p = Pigs[j];
+                    if (!p.IsMature || p.Reserved) continue;
+                    got += p.Weight;
+                    picked.Add(p);
+                    if (got >= need) break;
+                }
+                if (got >= need)
+                {
+                    for (int j = 0; j < picked.Count; j++)
+                    {
+                        Pigs.Remove(picked[j]);
+                        ContractPigs.Remove(picked[j].Id);
+                        TotalSold++;
+                        daySold++;
+                    }
+                    double pay = f.Kg * f.LockedPrice;
+                    Earn(pay);
+                    TotalEarned += pay;
+                    Money += f.Margin;   // 退保证金不是经营收入
+                    FuturesDone++;
+                    Reputation += 0.5 * StageRepMul;
+                    AddLog("【金融】期货交割 " + picked.Count + " 头（" + got.ToString("0") + "kg），按锁价 " + Cfg.Money2(f.LockedPrice) + " 结算 " + Cfg.Money(pay) + "，退回保证金 " + Cfg.Money(f.Margin));
+                }
+                else
+                {
+                    double shortfall = need - got;
+                    double penalty = shortfall * f.LockedPrice * Cfg.FutBreachRate;
+                    if (penalty > Money) penalty = Money;
+                    Pay(penalty);
+                    Money += f.Margin;
+                    FuturesBreach++;
+                    Reputation -= Cfg.FutBreachRep;
+                    if (Reputation < 0) Reputation = 0;
+                    AddLog("【金融】交割违约：只凑出 " + got.ToString("0") + "kg（需 " + need.ToString("0") + "kg），猪退回栏里，赔违约金 " + Cfg.Money(penalty) + "，声誉 -" + Cfg.FutBreachRep.ToString("0"));
+                }
+                CheckAchievements();
+            }
+        }
+
+        // ================= v2.0 政策性保险 =================
+        public int InsuredCount
+        {
+            get
+            {
+                int n = 0;
+                for (int i = 0; i < Pigs.Count; i++) if (Pigs[i].InsuredDaysLeft > 0) n++;
+                return n;
+            }
+        }
+
+        public int InsurableCount
+        {
+            get
+            {
+                int n = 0;
+                for (int i = 0; i < Pigs.Count; i++) if (Pigs[i].InsuredDaysLeft <= 0 && !Pigs[i].Sick) n++;
+                return n;
+            }
+        }
+
+        public string InsureAll()
+        {
+            int n = InsurableCount;
+            if (n == 0) return "没有可投保的猪（病猪与已投保的不能投）";
+            double cost = n * Cfg.InsPremium;
+            if (Money < cost) return "保费要 " + Cfg.Money(cost) + "（" + n + " 头 × " + Cfg.Money(Cfg.InsPremium) + "），钱不够";
+            Pay(cost);
+            InsTotalPremium += cost;
+            for (int i = 0; i < Pigs.Count; i++)
+                if (Pigs[i].InsuredDaysLeft <= 0 && !Pigs[i].Sick) Pigs[i].InsuredDaysLeft = Cfg.InsDays;
+            AddLog("【金融】投保育肥猪 " + n + " 头，自缴保费 " + Cfg.Money(cost) + "，保额 " + Cfg.Money(Cfg.InsCover) + "/头，保期 " + Cfg.InsDays.ToString("0") + " 天（头 " + Cfg.InsWaitDays.ToString("0") + " 天观察期不赔）");
+            return null;
+        }
+
+        // 死亡赔付：保额按体重比例折算；观察期内不赔；扑杀不赔（已有国家补偿）
+        private void InsurePay(Pig p, string cause)
+        {
+            if (p.InsuredDaysLeft <= 0) return;
+            if (p.InsuredDaysLeft > Cfg.InsDays - Cfg.InsWaitDays)
+            {
+                AddLog("【金融】「" + p.Name + "」在投保观察期内死亡（" + cause + "），保险不赔");
+                return;
+            }
+            double ratio = p.Weight / p.Info.TargetWeight;
+            if (ratio < Cfg.InsMinRatio) ratio = Cfg.InsMinRatio;
+            if (ratio > 1.0) ratio = 1.0;
+            double pay = Cfg.InsCover * ratio;
+            Earn(pay);
+            InsTotalPay += pay;
+            InsPayouts++;
+            AddLog("【金融】保险理赔：「" + p.Name + "」" + cause + "，赔付 " + Cfg.Money(pay));
+            CheckAchievements();
+        }
 
         public void Advance(double minutes, bool offline)
         {
@@ -1248,7 +1599,7 @@ namespace PigTycoon
                 Pig p = Pigs[i];
                 BreedInfo b = p.Info;
 
-                p.Hunger -= 0.028 * dt;
+                p.Hunger -= 0.028 * dt * SeasonHungerMul;
                 if (p.Hunger < 0) p.Hunger = 0;
 
                 // 自动喂料机按等级维持饥饿度；没有机器时靠人手，只在栏里人盯得住的数量内自动喂。
@@ -1269,7 +1620,7 @@ namespace PigTycoon
                         double ratio = b.GrowthPerDay / 7.0;
                         if (ratio < 0.6) ratio = 0.6;
                         if (ratio > 1.4) ratio = 1.4;
-                        need *= Cfg.FeedPerGain(ratio) * RecipeFcr * (manual ? 0.34 : 0.34 / ManualCareLimit);
+                        need *= Cfg.FeedPerGain(ratio) * RecipeFcr * (manual ? 0.34 : 0.34 / ManualCareLimit) * SeasonFeedMul;
                         if (Feed >= need)
                         {
                             Feed -= need;
@@ -1291,13 +1642,14 @@ namespace PigTycoon
                 double dens = DensityMul();
                 f *= dens;
                 // 配方里的鱼粉、花生粕能实实在在换来长势
-                double phaseMul = Cfg.GrowthMul(p.Weight / b.TargetWeight) * RecipeGrowth * p.GrowthGene * p.TraitGrowth * Farm.GrowthMul;
+                double phaseMul = Cfg.GrowthMul(p.Weight / b.TargetWeight) * RecipeGrowth * p.GrowthGene * p.TraitGrowth * Farm.GrowthMul * SeasonGrowthMul;
                 if (p.Weight > b.TargetWeight * 1.15) phaseMul = 0;
                 p.Weight += b.GrowthPerDay / Cfg.MinutesPerDay * dt * f * phaseMul;
                 double cap = b.TargetWeight * 1.15;
                 if (p.Weight > cap) p.Weight = cap;
                 p.AgeDays += dt / Cfg.MinutesPerDay;
                 if (p.VaxDaysLeft > 0) p.VaxDaysLeft -= dt / Cfg.MinutesPerDay;
+                if (p.InsuredDaysLeft > 0) p.InsuredDaysLeft -= dt / Cfg.MinutesPerDay;
 
                 if (p.Sick && p.Health < 45)
                 {
@@ -1338,6 +1690,7 @@ namespace PigTycoon
                     }
                     if (deaths == null) deaths = new List<Pig>();
                     deaths.Add(p);
+                    InsurePay(p, "病弱死亡");
                     if (p.PregnantDaysLeft > 0) AddLog("怀胎的「" + p.Name + "」倒下了，这一胎没能保住");
                     continue;
                 }
@@ -1350,7 +1703,7 @@ namespace PigTycoon
                     pDay -= Clinic * 0.004;
                     if (p.VaxDaysLeft > 0) pDay *= 0.35;
                     // 性格与体质基因：结实的扛病，急躁的爱闹毛病
-                    pDay *= p.TraitSick * (2.0 - p.BodyGene);
+                    pDay *= p.TraitSick * (2.0 - p.BodyGene) * SeasonSickMul;
                     if (pDay < 0.002) pDay = 0.002;
                     // 概率按天给，步长只有几分钟，这里按 dt 折算成这一步的概率
                     double pStep = pDay * (dt / Cfg.MinutesPerDay);
@@ -1434,7 +1787,7 @@ namespace PigTycoon
 
             // 清粪机没升级时，人手每天能维持基本卫生；升级后才是净收益
             // 人手每天能维持一段基本卫生，超过自动照看上限就得靠清粪机
-            double cleanDrop = (1.8 + 1.1 * Pigs.Count) / Cfg.MinutesPerDay * dt;
+            double cleanDrop = (1.8 + 1.1 * Pigs.Count) / Cfg.MinutesPerDay * dt * SeasonCleanMul;
             Cleanliness -= cleanDrop;
             // 人手能维持的基础卫生比自流的脏得快，机器才是净收益
             if (Pigs.Count <= ManualCareLimit) Cleanliness += 1.4 / Cfg.MinutesPerDay * dt;
@@ -1578,6 +1931,10 @@ namespace PigTycoon
             if (Cleanliness >= 95 && Pigs.Count >= 5) Unlock("clean");
             if (TotalBorn >= 5) Unlock("born5");
             if (TotalSold >= 20 && TotalDied == 0) Unlock("steady");
+            if (DayNumber > Cfg.SeasonDays * 4) Unlock("year1");
+            if (FuturesDone >= 1) Unlock("hedge1");
+            if (InsPayouts >= 1) Unlock("inspay");
+            if (LoanTotalBorrowed > 0 && LoanPrincipal <= 0) Unlock("debtfree");
             for (int i = 0; i < Pigs.Count; i++)
             {
                 if (Pigs[i].Breed == "藏香猪") { Unlock("rare"); break; }
@@ -1759,6 +2116,15 @@ namespace PigTycoon
             WalkPurchase();
             WalkDisease();
             WalkCoverup();
+            WalkLoan();
+            WalkFutures();
+
+            // 换季日志：一年 160 天，四季各 40 天
+            if (SeasonIndex != LastSeason)
+            {
+                LastSeason = SeasonIndex;
+                AddLog("【季节】进入" + SeasonName + "季。" + SeasonHint());
+            }
             if (LockdownDaysLeft > 0)
             {
                 LockdownDaysLeft--;
@@ -2035,6 +2401,8 @@ namespace PigTycoon
             cycle = amp * Math.Sin(2.0 * Math.PI * ph) + (mid - ing.Base) * 0.6;
             // 让周期只负责「该往哪走」，价格慢慢跟过去，才有连续的走势
             double target = Clamp(ing.Base + cycle, ing.Min, ing.Max);
+            // 秋收新粮上市：玉米/麦麸的目标价下探（现实里新粮集中上市压价）
+            if (SeasonIndex == 2 && (id == "corn" || id == "bran")) target *= Cfg.AutumnCornDip;
             double pull = (target - cur) * (1.0 / days);
             SetIngPrice(id, Clamp(cur + pull + drift + noise, ing.Min, ing.Max));
         }
@@ -2467,6 +2835,7 @@ namespace PigTycoon
                 p.Weight -= p.Info.TargetWeight * 0.02;
                 if (p.Health <= 0 || (Rnd.NextDouble() < d.KillRate * 0.25))
                 {
+                    InsurePay(p, "死于" + d.Name);
                     Pigs.RemoveAt(i);
                     died++;
                     TotalDied++;

@@ -64,6 +64,11 @@ namespace PigTycoon
             TestEventCards();
             TestFarmAndManure();
             TestAchievements();
+            TestSeasons();
+            TestLoan();
+            TestFutures();
+            TestInsurance();
+            TestFinanceSave();
 
             sb.AppendLine();
             sb.AppendLine("==================================");
@@ -1801,7 +1806,7 @@ namespace PigTycoon
         {
             Section("成就");
             GameState g = new GameState();
-            Check("成就数量为 15", Cfg.Achievements.Length == 15, Cfg.Achievements.Length.ToString());
+            Check("成就数量为 19", Cfg.Achievements.Length == 19, Cfg.Achievements.Length.ToString());
             Check("开局没有成就", g.AchCount == 0, g.AchCount.ToString());
             Check("成就 id 唯一", UniqueAchIds(), null);
 
@@ -1843,6 +1848,300 @@ namespace PigTycoon
             Check("成就存档往返一致", back != null && back.AchCount == g.AchCount,
                 back == null ? "null" : back.AchCount + " vs " + g.AchCount);
             Check("读回后成就仍然生效", back != null && back.HasAch("rich1"), null);
+        }
+
+        // ================= v2.0 四季与金融 =================
+
+        static GameState CalmGame()
+        {
+            GameState g = new GameState();
+            g.CardChance = 0;
+            g.Security = 3;
+            return g;
+        }
+
+        static void TestSeasons()
+        {
+            Section("四季");
+            GameState g = CalmGame();
+            Check("开局是第1年春季", g.SeasonIndex == 0 && g.YearNumber == 1 && g.SeasonName == "春", g.SeasonClock);
+            g.Advance(1440.0 * 40, true);
+            Check("40 天入夏", g.SeasonIndex == 1, g.SeasonClock);
+            Check("换季有日志", string.Join("|", g.Logs.ToArray()).Contains("【季节】"), null);
+            g.Advance(1440.0 * 40, true);
+            Check("80 天入秋", g.SeasonIndex == 2, g.SeasonClock);
+            g.Advance(1440.0 * 40, true);
+            Check("120 天入冬", g.SeasonIndex == 3, g.SeasonClock);
+            g.Advance(1440.0 * 40, true);
+            Check("160 天进入第2年春", g.SeasonIndex == 0 && g.YearNumber == 2, g.SeasonClock);
+
+            bool inRange = true;
+            for (int i = 0; i < 4; i++)
+            {
+                if (Cfg.SeasonGrowth[i] < 0.85 || Cfg.SeasonGrowth[i] > 1.25) inRange = false;
+                if (Cfg.SeasonSick[i] < 0.85 || Cfg.SeasonSick[i] > 1.25) inRange = false;
+                if (Cfg.SeasonFeed[i] < 0.85 || Cfg.SeasonFeed[i] > 1.25) inRange = false;
+            }
+            Check("季节乘数都在 0.85~1.25", inRange, null);
+
+            GameState s = CalmGame();
+            s.Advance(1440.0 * 45, true);   // 夏季
+            Check("夏季长势惩罚 0.90", Math.Abs(s.SeasonGrowthMul - 0.90) < 0.001, s.SeasonGrowthMul.ToString("0.00"));
+            s.Hvac = 3;
+            Check("环控满级消除夏季长势惩罚", Math.Abs(s.SeasonGrowthMul - 1.0) < 0.001, s.SeasonGrowthMul.ToString("0.00"));
+            s.Advance(1440.0 * 40, true);   // 秋季
+            Check("秋季长势 1.05 不受环控影响", Math.Abs(s.SeasonGrowthMul - 1.05) < 0.001, s.SeasonGrowthMul.ToString("0.00"));
+            s.Advance(1440.0 * 40, true);   // 冬季
+            Check("冬季发病 1.20 不受环控影响", Math.Abs(s.SeasonSickMul - 1.20) < 0.001, s.SeasonSickMul.ToString("0.00"));
+            Check("环控满级消除冬季料耗惩罚", Math.Abs(s.SeasonFeedMul - 1.0) < 0.001, s.SeasonFeedMul.ToString("0.00"));
+            s.Hvac = 1;
+            Check("环控1级拉回三分之一惩罚", Math.Abs(s.SeasonFeedMul - (1.0 + 0.10 * 2.0 / 3.0)) < 0.001, s.SeasonFeedMul.ToString("0.000"));
+
+            // 环控走设施升级通道（kind 4）
+            GameState h = CalmGame();
+            h.Money = 100000;
+            Check("环控初始 0 级", h.GetLevel(4) == 0, null);
+            Check("环控可升级", h.UpgradeFacility(4) == null, null);
+            Check("环控升级扣 4000", Math.Abs(h.Money - 96000) < 0.01, h.Money.ToString("0"));
+            h.UpgradeFacility(4); h.UpgradeFacility(4);
+            Check("环控满级 3", h.GetLevel(4) == 3, null);
+            Check("环控满级后拒绝再升", h.UpgradeFacility(4) != null, null);
+        }
+
+        static void TestLoan()
+        {
+            Section("银行贷款");
+            GameState g = CalmGame();
+            Check("开局无抵押额度为 0", g.LoanCap < 0.01, g.LoanCap.ToString("0"));
+            Check("无额度借款被拒", g.BorrowLoan(1000) != null, null);
+            g.Money = 50000;
+            g.BuyPig("土猪");
+            Check("有存栏后额度大于 0", g.LoanCap > 0, g.LoanCap.ToString("0"));
+            double cap = g.LoanCap;
+            Check("借入额度内成功", g.BorrowLoan(cap) == null, null);
+            Check("本金入账", Math.Abs(g.LoanPrincipal - cap) < 0.01, g.LoanPrincipal.ToString("0"));
+            Check("超额借款被拒", g.BorrowLoan(1) != null, null);
+            Check("还款成功", g.RepayLoan(cap) == null, null);
+            Check("结清后本金为 0", g.LoanPrincipal == 0, null);
+            Check("无债一身轻成就", g.HasAch("debtfree"), null);
+
+            // 阶段上限封顶
+            GameState big = CalmGame();
+            big.PenInvested = 1000000;
+            Check("散户额度封顶 20000", Math.Abs(big.LoanCap - 20000) < 0.01, big.LoanCap.ToString("0"));
+            big.Stage = 2;
+            Check("规模化额度封顶 300000", Math.Abs(big.LoanCap - 300000) < 0.01, big.LoanCap.ToString("0"));
+
+            // 每日计息
+            GameState it = CalmGame();
+            it.LoanPrincipal = 10000;
+            it.Money = 1000;
+            double before = it.Money;
+            it.Advance(1440, true);
+            Check("利息已计提", it.LoanTotalInterest > 3.7 && it.LoanTotalInterest < 3.8, it.LoanTotalInterest.ToString("0.00"));
+            Check("现金够时扣息不滚本", Math.Abs(it.LoanPrincipal - 10000) < 0.01 && it.Money < before, it.LoanPrincipal.ToString("0"));
+            Check("欠息天数归零", it.LoanOverdueDays == 0, null);
+
+            // 欠息滚本
+            GameState od = CalmGame();
+            od.LoanPrincipal = 10000;
+            od.Money = 0;
+            od.Advance(1440, true);
+            Check("现金不够利息滚入本金", od.LoanPrincipal > 10000, od.LoanPrincipal.ToString("0.00"));
+            Check("记逾期 1 天", od.LoanOverdueDays == 1, od.LoanOverdueDays.ToString());
+
+            // 强制平仓：有达标猪
+            GameState fc = CalmGame();
+            fc.Money = 30000;
+            for (int i = 0; i < 3; i++) fc.BuyPig("白猪");
+            for (int i = 0; i < fc.Pigs.Count; i++) fc.Pigs[i].Weight = fc.Pigs[i].Info.TargetWeight;
+            fc.LoanPrincipal = 3000;
+            fc.LoanOverdueDays = Cfg.LoanOverdueLimit - 1;
+            fc.Money = 0;
+            int pigsBefore = fc.Pigs.Count;
+            fc.Advance(1440, true);
+            Check("强平出栏抵债", fc.Pigs.Count < pigsBefore, fc.Pigs.Count + "/" + pigsBefore);
+            Check("强平后贷款结清", fc.LoanPrincipal == 0, fc.LoanPrincipal.ToString("0"));
+            Check("强平不算违约冻结", !fc.LoanFrozen, null);
+
+            // 强平后仍欠债 → 冻结
+            GameState fz = CalmGame();
+            fz.LoanPrincipal = 500000;
+            fz.LoanOverdueDays = Cfg.LoanOverdueLimit - 1;
+            fz.Money = 0;
+            fz.Reputation = 20;
+            fz.Advance(1440, true);
+            Check("无猪可平则冻结", fz.LoanFrozen, null);
+            Check("冻结掉声誉", fz.Reputation < 20, fz.Reputation.ToString("0"));
+            Check("冻结后不能再借", fz.BorrowLoan(100) != null, null);
+        }
+
+        static void TestFutures()
+        {
+            Section("生猪期货");
+            GameState g = CalmGame();
+            g.Money = 100;
+            Check("保证金不足开仓被拒", g.OpenFuture(20, 1) != null, null);
+            Check("非法期限被拒", g.OpenFuture(15, 1) != null, null);
+            g.Money = 100000;
+            double mkt = g.FutMarketPrice;
+            Check("开 20 天 1 手成功", g.OpenFuture(20, 1) == null, null);
+            Check("在手 1 份", g.Futures.Count == 1, null);
+            FuturesContract f = g.Futures[0];
+            Check("锁价在市价 ±3% 基差内", Math.Abs(f.LockedPrice - mkt) <= mkt * Cfg.FutBasis + 0.001, f.LockedPrice.ToString("0.00") + " vs " + mkt.ToString("0.00"));
+            Check("保证金 = 15%", Math.Abs(f.Margin - f.Kg * f.LockedPrice * 0.15) < 0.01, f.Margin.ToString("0"));
+            Check("合约 500kg", Math.Abs(f.Kg - 500) < 0.01, null);
+            g.OpenFuture(20, 1); g.OpenFuture(40, 1);
+            Check("最多 3 份", g.OpenFuture(20, 1) != null && g.Futures.Count == 3, g.Futures.Count.ToString());
+
+            // 交割：按锁价结算，与当前行情无关
+            GameState d = CalmGame();
+            d.Money = 100000;
+            for (int i = 0; i < 4; i++) d.BuyPig("白猪");
+            for (int i = 0; i < d.Pigs.Count; i++) d.Pigs[i].Weight = d.Pigs[i].Info.TargetWeight;
+            d.Futures.Clear();
+            FuturesContract fc = new FuturesContract();
+            fc.Id = 900; fc.Kg = 300; fc.LockedPrice = 20; fc.DaysLeft = 1; fc.Margin = 900; fc.OpenPrice = 18;
+            d.Futures.Add(fc);
+            d.MarketPrice = Cfg.MarketMin;   // 行情跌到谷底，锁价照付
+            double earnedBefore = d.TotalEarned;
+            int pigsBefore = d.Pigs.Count;
+            d.Advance(1440, true);
+            Check("交割成功计数", d.FuturesDone == 1, d.FuturesDone.ToString());
+            Check("交割按锁价结算 6000", Math.Abs(d.TotalEarned - earnedBefore - 6000) < 0.01, (d.TotalEarned - earnedBefore).ToString("0"));
+            Check("交割挑走达标猪", d.Pigs.Count < pigsBefore, d.Pigs.Count + "/" + pigsBefore);
+            Check("在手合约清空", d.Futures.Count == 0, null);
+            Check("第一份套保成就", d.HasAch("hedge1"), null);
+
+            // 违约：凑不够猪，猪退回栏里
+            GameState b = CalmGame();
+            b.Money = 100000;
+            b.Reputation = 20;
+            b.BuyPig("土猪");   // 未达标
+            FuturesContract fb = new FuturesContract();
+            fb.Id = 901; fb.Kg = 5000; fb.LockedPrice = 20; fb.DaysLeft = 1; fb.Margin = 15000; fb.OpenPrice = 18;
+            b.Futures.Add(fb);
+            int pigsB = b.Pigs.Count;
+            b.Advance(1440, true);
+            Check("交割违约计数", b.FuturesBreach == 1, null);
+            Check("违约猪不被没收", b.Pigs.Count == pigsB, b.Pigs.Count + "/" + pigsB);
+            Check("违约掉声誉", b.Reputation < 20, b.Reputation.ToString("0"));
+
+            // 强平：浮亏穿保证金
+            GameState x = CalmGame();
+            x.Money = 100000;
+            FuturesContract fx = new FuturesContract();
+            fx.Id = 902; fx.Kg = 500; fx.LockedPrice = 10; fx.DaysLeft = 10; fx.Margin = 750; fx.OpenPrice = 10;
+            x.Futures.Add(fx);
+            x.MarketPrice = Cfg.MarketMax;   // 现价 26.1，浮亏 (26.1-10)*500 = 8050 > 750
+            x.Advance(1440, true);
+            Check("浮亏穿保证金被强平", x.FuturesForced == 1 && x.Futures.Count == 0, x.FuturesForced.ToString());
+        }
+
+        static void TestInsurance()
+        {
+            Section("政策性保险");
+            GameState g = CalmGame();
+            Check("空栏投保被拒", g.InsureAll() != null, null);
+            g.Money = 10000;
+            g.BuyPig("土猪"); g.BuyPig("土猪"); g.BuyPig("土猪");
+            g.Pigs[0].Sick = true;
+            Check("病猪不可投保", g.InsurableCount == 2, g.InsurableCount.ToString());
+            Check("投保 2 头成功", g.InsureAll() == null, null);
+            Check("保费 16", Math.Abs(g.InsTotalPremium - 16) < 0.01, g.InsTotalPremium.ToString("0"));
+            Check("保期 40 天", Math.Abs(g.Pigs[1].InsuredDaysLeft - 40) < 0.01, g.Pigs[1].InsuredDaysLeft.ToString("0"));
+            Check("病猪没被投保", g.Pigs[0].InsuredDaysLeft == 0, null);
+            Check("已投保的不能再投", g.InsureAll() != null, null);
+
+            // 观察期内死亡不赔
+            GameState w = CalmGame();
+            w.Money = 10000;
+            w.BuyPig("土猪");
+            w.InsureAll();
+            Pig wp = w.Pigs[0];
+            wp.InsuredDaysLeft = 39;   // 刚投保 1 天
+            wp.Health = 0.001; wp.Hunger = 0; wp.Sick = false;
+            w.Cleanliness = 0;
+            w.Advance(60, false);
+            Check("观察期内死亡不赔", w.InsPayouts == 0 && w.Pigs.Count == 0, w.InsPayouts.ToString());
+
+            // 观察期后死亡按体重比例赔
+            GameState p = CalmGame();
+            p.Money = 10000;
+            p.BuyPig("土猪");
+            p.InsureAll();
+            Pig pp = p.Pigs[0];
+            pp.InsuredDaysLeft = 30;
+            pp.Weight = pp.Info.TargetWeight;
+            pp.Health = 0.001; pp.Hunger = 0; pp.Sick = false;
+            p.Cleanliness = 0;
+            p.Advance(60, false);
+            Check("满重死亡赔 600", Math.Abs(p.InsTotalPay - 600) < 0.01, p.InsTotalPay.ToString("0"));
+            Check("理赔次数 1", p.InsPayouts == 1, null);
+            Check("第一笔理赔成就", p.HasAch("inspay"), null);
+
+            // 保期随天数递减
+            GameState t = CalmGame();
+            t.Money = 10000;
+            t.BuyPig("土猪");
+            t.InsureAll();
+            t.Advance(1440 * 5, true);
+            Check("5 天后保期剩 35", Math.Abs(t.Pigs[0].InsuredDaysLeft - 35) < 0.1, t.Pigs[0].InsuredDaysLeft.ToString("0.0"));
+        }
+
+        static void TestFinanceSave()
+        {
+            Section("金融存档往返");
+            GameState g = CalmGame();
+            g.Money = 80000;
+            g.Hvac = 2;
+            g.PenInvested = 11000;
+            g.LoanPrincipal = 5000;
+            g.LoanOverdueDays = 3;
+            g.LoanFrozen = true;
+            g.LoanTotalBorrowed = 9000;
+            g.LoanTotalInterest = 42.5;
+            g.FuturesDone = 2; g.FuturesBreach = 1; g.FuturesForced = 1;
+            FuturesContract f = new FuturesContract();
+            f.Id = 77; f.Kg = 1000; f.LockedPrice = 19.5; f.DaysLeft = 12; f.Margin = 2925; f.OpenPrice = 19;
+            g.Futures.Add(f);
+            g.InsTotalPremium = 64; g.InsTotalPay = 600; g.InsPayouts = 1;
+            g.BuyPig("土猪");
+            g.Pigs[0].InsuredDaysLeft = 28.5;
+            g.LastSeason = 2;
+
+            string path = TestFile("finance.txt");
+            string err;
+            Check("金融存档写入", SaveSystem.Save(g, path, out err), err);
+            double off;
+            GameState r = SaveSystem.Load(path, out off, out err);
+            Check("金融存档读回", r != null, err);
+            if (r != null)
+            {
+                Check("环控等级往返", r.Hvac == 2, r.Hvac.ToString());
+                Check("猪圈投入往返", Math.Abs(r.PenInvested - 11000) < 0.01, r.PenInvested.ToString("0"));
+                Check("贷款本金往返", Math.Abs(r.LoanPrincipal - 5000) < 0.01, null);
+                Check("逾期与冻结往返", r.LoanOverdueDays == 3 && r.LoanFrozen, null);
+                Check("贷款账本往返", Math.Abs(r.LoanTotalBorrowed - 9000) < 0.01 && Math.Abs(r.LoanTotalInterest - 42.5) < 0.01, null);
+                Check("期货账本往返", r.FuturesDone == 2 && r.FuturesBreach == 1 && r.FuturesForced == 1, null);
+                Check("期货合约往返", r.Futures.Count == 1 && Math.Abs(r.Futures[0].Kg - 1000) < 0.01 && r.Futures[0].DaysLeft == 12, null);
+                Check("保险账本往返", Math.Abs(r.InsTotalPremium - 64) < 0.01 && r.InsPayouts == 1, null);
+                Check("猪保期往返", Math.Abs(r.Pigs[0].InsuredDaysLeft - 28.5) < 0.01, r.Pigs[0].InsuredDaysLeft.ToString("0.0"));
+                Check("季节记录往返", r.LastSeason == 2, null);
+            }
+
+            // 旧档（没有金融字段）读入默认值
+            string old = TestFile("finance_old.txt");
+            System.IO.File.WriteAllText(old, "=== 养猪大亨 存档 v1.9 ===\r\n金币=6000\r\n猪圈等级=1\r\n[猪栏]\r\n[猪栏结束]\r\n=== 存档结束 ===\r\n");
+            GameState o = SaveSystem.Load(old, out off, out err);
+            Check("v1.9 旧档可读", o != null, err);
+            if (o != null)
+            {
+                Check("旧档贷款为 0", o.LoanPrincipal == 0 && !o.LoanFrozen, null);
+                Check("旧档猪圈投入按等级估算", Math.Abs(o.PenInvested - 3000) < 0.01, o.PenInvested.ToString("0"));
+                Check("旧档无期货", o.Futures.Count == 0, null);
+                Check("旧档环控 0", o.Hvac == 0, null);
+            }
         }
 
         static bool UniqueAchIds()
