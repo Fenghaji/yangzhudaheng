@@ -20,3 +20,8 @@ Thumbs.db
 desktop.ini
 *.log
 build/*.zip
+
+# 多存档槽与槽位记录（v2.6 起）
+养猪存档2.txt
+养猪存档3.txt
+当前槽位.txt
