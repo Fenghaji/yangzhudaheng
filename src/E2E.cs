@@ -119,6 +119,15 @@ namespace PigTycoon
             g1.HireStaff(1, 3);
             g1.Staff[0].DaysWorked = 6;
             g1.TotalWagePay = 880;
+            // v2.2 深加工
+            g1.ProcessLv = 1;
+            g1.CureStock[1] = 15;
+            g1.FertKg = 30;
+            g1.TotalProcessEarn = 500;
+            g1.BrandSold = true;
+            ProcessBatch e2b = new ProcessBatch();
+            e2b.Id = 850; e2b.Product = 0; e2b.KgIn = 40; e2b.DaysLeft = 8;
+            g1.Batches.Add(e2b);
 
             double priceBefore = g1.MarketPrice;
             int reportsBefore = g1.Reports.Count;
@@ -157,6 +166,7 @@ namespace PigTycoon
             C("存档含期货段", txt.Contains("[期货]"), null);
             C("存档含保险账本", txt.Contains("保险累计保费=24"), null);
             C("存档含雇工段", txt.Contains("[雇工]"), null);
+            C("存档含加工段", txt.Contains("[加工]"), null);
 
             int pigsBefore = g1.Pigs.Count;
             string firstPig = g1.Pigs[0].Name;
@@ -202,6 +212,8 @@ namespace PigTycoon
                 g2.Pigs.Count > 0 ? g2.Pigs[0].InsuredDaysLeft.ToString("0.0") : "none");
             C("雇工被恢复", g2.Staff.Count == 2 && g2.Staff[0].Skill == 2 && g2.Staff[1].Role == 1, g2.Staff.Count + " 人");
             C("工资账本被恢复", Math.Abs(g2.TotalWagePay - 880) < 0.01, g2.TotalWagePay.ToString("0"));
+            C("加工车间被恢复", g2.ProcessLv == 1 && g2.Batches.Count == 1 && g2.Batches[0].DaysLeft == 8, g2.ProcessLv.ToString());
+            C("成品与有机肥被恢复", Math.Abs(g2.CureStock[1] - 15) < 0.01 && Math.Abs(g2.FertKg - 30) < 0.01 && g2.BrandSold, null);
             f2.Close(); f2.Dispose();
             Application.DoEvents();
 

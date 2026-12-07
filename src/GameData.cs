@@ -304,7 +304,7 @@ namespace PigTycoon
         public const double StartFeed = 100.0;
         public const double BaseFeedPrice = 3.5;
         public const int MaxOfflineHours = 8;
-        public const string Version = "2.1";
+        public const string Version = "2.2";
 
         // ---- 四季：1 游戏年 = 160 天（与猪周期同长），每季 40 天 ----
         // 现实锚点：猪最适 18~22℃，>28℃ 热应激减食，冬季呼吸道与腹泻高发
@@ -372,6 +372,21 @@ namespace PigTycoon
         public const double ManagerUpkeepPerSkill = 0.05; // 场长省维护
         public const double ManagerRepMul = 1.15;      // 场长声誉加成
         public const int FeederCareBonus = 8;          // 每名饲养员 +8 头人工照看容量
+
+        // ---- v2.2 深加工：白条 → 腊肉/香肠/品牌冷鲜肉；现实白条 ~¥22/kg、腊肉 ¥50~70/kg ----
+        public static readonly int[] ProcessPrice = new int[] { 8000, 24000, 60000 };
+        public static readonly double[] ProcessCap = new double[] { 100, 250, 500 };   // 在制容量 kg
+        public static readonly string[] ProductName = new string[] { "腊肉", "香肠", "品牌冷鲜肉" };
+        public static readonly double[] ProductYield = new double[] { 0.65, 0.75, 0.95 };
+        public static readonly int[] ProductDays = new int[] { 12, 6, 2 };
+        public static readonly double[] ProductMul = new double[] { 2.3, 1.9, 1.5 };   // 相对白条出厂价
+        public static readonly double[] ProductRot = new double[] { 0.002, 0.005, 0.03 }; // 每日损耗率
+        public static readonly double[] ProductRep = new double[] { 0, 0, 30 };
+        // 循环收入：有机肥 ¥0.5/kg（现实 ¥400~800/吨），沼气发电补贴性收入
+        public const double FertPrice = 0.5;
+        public const double FertYield = 0.25;
+        public const double BiogasPerPig = 2.5;
+        public const int BiogasCap = 16;
 
         // ---- 肉价行情：现在走「猪周期」，峰谷各约 40 天，整天数 160 天 ----
         public const double MarketMin = 0.55;
@@ -813,6 +828,9 @@ public static PurchaseType GetPurchaseType(string id)
             new AchInfo("debtfree", "无债一身轻", "借过银行贷款并全额还清"),
             new AchInfo("boss1", "当老板了", "雇到第一位员工"),
             new AchInfo("fullstaff", "班子齐了", "饲养员 3 名、兽医 2 名、场长 1 名全部到位"),
+            new AchInfo("process1", "第一挂腊肉", "完成第一批深加工"),
+            new AchInfo("biogas", "沼气点亮", "建成沼气池（粪污设施 4 级）"),
+            new AchInfo("brand", "品牌肉", "卖出过品牌冷鲜肉"),
         };
 
         // ---- 生长三段：保育期最快，育肥后期料肉比变差、增重放缓 ----

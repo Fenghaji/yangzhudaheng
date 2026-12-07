@@ -54,6 +54,15 @@ namespace PigTycoon
         public double Wage { get { return Cfg.StaffWage[Role][Skill - 1]; } }
     }
 
+    // 一批在制深加工品：白条进去，腊味出来
+    public class ProcessBatch
+    {
+        public int Id;
+        public int Product;     // 0 腊肉 / 1 香肠 / 2 品牌冷鲜肉
+        public double KgIn;     // 投入的白条公斤
+        public int DaysLeft;
+    }
+
     public class GameState
     {
         public double Ticks;
@@ -195,6 +204,17 @@ namespace PigTycoon
         public int StaffQuit;            // 离职/欠薪走掉的人数
         public int StaffHired;           // 累计雇过多少人
 
+        // ---- v2.2 深加工与循环收入 ----
+        public int ProcessLv;            // 加工车间等级 0~3
+        public List<ProcessBatch> Batches;
+        public double[] CureStock = new double[3];   // 腊肉/香肠/冷鲜肉 成品库存 kg
+        public double FertKg;            // 有机肥库存 kg
+        public double TotalProcessEarn;  // 深加工累计收入
+        public int ProcessDone;          // 完成批数
+        public double TotalFertEarn;     // 有机肥累计收入
+        public double BiogasEarn;        // 沼气发电累计收入
+        public bool BrandSold;           // 卖过品牌肉（成就用）
+
         public int NextId;
         public List<Pig> Pigs;
         public List<string> Logs;
@@ -289,6 +309,7 @@ namespace PigTycoon
             Futures = new List<FuturesContract>();
             LastSeason = 0;
             Staff = new List<Employee>();
+            Batches = new List<ProcessBatch>();
             FarmVisited.Add("plain");
             AchDone = new List<string>();
             AchNew = new List<string>();
@@ -1726,6 +1747,111 @@ namespace PigTycoon
             if (healed > 0) AddLog("【雇工】兽医巡栏治好 " + healed + " 头病猪（药费 " + Cfg.Money(healed * Cfg.VetAutoHealCost) + "）");
         }
 
+        // ================= v2.2 深加工与循环收入 =================
+        public double ProcessCapacity { get { return ProcessLv > 0 ? Cfg.ProcessCap[ProcessLv - 1] : 0; } }
+
+        public double InProcessKg
+        {
+            get
+            {
+                double kg = 0;
+                for (int i = 0; i < Batches.Count; i++) kg += Batches[i].KgIn;
+                return kg;
+            }
+        }
+
+        public string UpgradeProcess()
+        {
+            if (SlaughterLv < 1) return "得先建屠宰场——深加工的原料是白条";
+            if (ProcessLv >= Cfg.ProcessPrice.Length) return "加工车间已经满级";
+            int price = Cfg.ProcessPrice[ProcessLv];
+            if (Money < price) return "扩建要 " + Cfg.Money(price) + "，钱不够";
+            Pay(price);
+            ProcessLv++;
+            AddLog("【加工】车间扩到 Lv." + ProcessLv + "，在制容量 " + ProcessCapacity.ToString("0") + "kg");
+            return null;
+        }
+
+        public string StartBatch(int product, double kg)
+        {
+            if (ProcessLv < 1) return "还没建加工车间";
+            if (product < 0 || product > 2) return "没有这种产品";
+            if (Reputation < Cfg.ProductRep[product]) return Cfg.ProductName[product] + " 要声誉 " + Cfg.ProductRep[product].ToString("0") + " 才能做";
+            if (kg <= 0) return "投料要大于 0";
+            if (kg > ColdKg) return "冷库白条不够（只有 " + ColdKg.ToString("0") + "kg）";
+            if (InProcessKg + kg > ProcessCapacity) return "在制容量不够（还能投 " + (ProcessCapacity - InProcessKg).ToString("0") + "kg）";
+            ColdKg -= kg;
+            ProcessBatch b = new ProcessBatch();
+            b.Id = NextId++;
+            b.Product = product;
+            b.KgIn = kg;
+            b.DaysLeft = Cfg.ProductDays[product];
+            Batches.Add(b);
+            AddLog("【加工】" + kg.ToString("0") + "kg 白条进车间做" + Cfg.ProductName[product] + "，" + b.DaysLeft + " 天后出成品");
+            return null;
+        }
+
+        // 成品出厂价：白条出厂价 × 产品倍率；冬季腊味季腊肉再溢价
+        public double ProductPrice(int product)
+        {
+            double p = ColdPricePerKg * Cfg.ProductMul[product];
+            if (product == 0 && SeasonIndex == 3) p *= Cfg.WinterCureMul;
+            return p;
+        }
+
+        private void WalkProcess()
+        {
+            for (int i = Batches.Count - 1; i >= 0; i--)
+            {
+                ProcessBatch b = Batches[i];
+                b.DaysLeft--;
+                if (b.DaysLeft > 0) continue;
+                double outKg = b.KgIn * Cfg.ProductYield[b.Product];
+                CureStock[b.Product] += outKg;
+                Batches.RemoveAt(i);
+                ProcessDone++;
+                AddLog("【加工】一批" + Cfg.ProductName[b.Product] + "出车间：" + outKg.ToString("0.0") + "kg（得率 " + (Cfg.ProductYield[b.Product] * 100).ToString("0") + "%）");
+                CheckAchievements();
+            }
+            // 成品压库会损耗：腊肉耐放，冷鲜肉最娇气
+            for (int i = 0; i < 3; i++)
+            {
+                if (CureStock[i] <= 0) continue;
+                CureStock[i] *= 1.0 - Cfg.ProductRot[i];
+                if (CureStock[i] < 0.05) CureStock[i] = 0;
+            }
+        }
+
+        public string SellProduct(int product)
+        {
+            if (product < 0 || product > 2) return "没有这种产品";
+            double kg = CureStock[product];
+            if (kg < 0.1) return Cfg.ProductName[product] + " 没有库存";
+            double v = kg * ProductPrice(product);
+            CureStock[product] = 0;
+            Earn(v);
+            TotalEarned += v;
+            TotalProcessEarn += v;
+            if (product == 2) BrandSold = true;
+            Reputation += 0.3 * StageRepMul;
+            AddLog("【加工】出货" + Cfg.ProductName[product] + " " + kg.ToString("0.0") + "kg，收入 " + Cfg.Money(v));
+            CheckAchievements();
+            return null;
+        }
+
+        public string SellFert()
+        {
+            if (FertKg < 1) return "有机肥不够一车（至少 1kg）";
+            double v = FertKg * Cfg.FertPrice;
+            double kg = FertKg;
+            FertKg = 0;
+            Earn(v);
+            TotalEarned += v;
+            TotalFertEarn += v;
+            AddLog("【循环】卖出有机肥 " + kg.ToString("0") + "kg，收入 " + Cfg.Money(v));
+            return null;
+        }
+
         public void Advance(double minutes, bool offline)
         {
             double left = minutes;
@@ -2100,6 +2226,9 @@ namespace PigTycoon
             if (LoanTotalBorrowed > 0 && LoanPrincipal <= 0) Unlock("debtfree");
             if (StaffHired >= 1) Unlock("boss1");
             if (FeederCount >= 3 && VetCount >= 2 && ManagerSkill > 0) Unlock("fullstaff");
+            if (ProcessDone >= 1) Unlock("process1");
+            if (ManureLv >= 4) Unlock("biogas");
+            if (BrandSold) Unlock("brand");
             for (int i = 0; i < Pigs.Count; i++)
             {
                 if (Pigs[i].Breed == "藏香猪") { Unlock("rare"); break; }
@@ -2285,6 +2414,7 @@ namespace PigTycoon
             WalkLoan();
             WalkFutures();
             WalkStaff();
+            WalkProcess();
 
             // 换季日志：一年 160 天，四季各 40 天
             if (SeasonIndex != LastSeason)
@@ -2674,6 +2804,17 @@ namespace PigTycoon
         {
             double made = Pigs.Count * Cfg.ManurePerPig;
             double cap = ManureCap * Cfg.ManurePerPig;
+            // v2.2 循环收入：设施每天消纳的粪转有机肥；沼气池额外发电（补贴性收入）
+            if (ManureLv > 0)
+            {
+                double processed = Math.Min(made, cap);
+                FertKg += processed * Cfg.FertYield * (ManureLv >= 4 ? 1.3 : 1.0);
+                if (ManureLv >= 4)
+                {
+                    double biogas = Math.Min(Pigs.Count, Cfg.BiogasCap) * Cfg.BiogasPerPig;
+                    if (biogas > 0) { Earn(biogas); BiogasEarn += biogas; }
+                }
+            }
             if (ManureLv > 0 && made <= cap)
             {
                 // 装得下就当场消化掉，粪池只留一层底

@@ -71,6 +71,9 @@ namespace PigTycoon
             TestFinanceSave();
             TestStaff();
             TestStaffSave();
+            TestProcess();
+            TestCircular();
+            TestProcessSave();
 
             sb.AppendLine();
             sb.AppendLine("==================================");
@@ -1808,7 +1811,7 @@ namespace PigTycoon
         {
             Section("成就");
             GameState g = new GameState();
-            Check("成就数量为 21", Cfg.Achievements.Length == 21, Cfg.Achievements.Length.ToString());
+            Check("成就数量为 24", Cfg.Achievements.Length == 24, Cfg.Achievements.Length.ToString());
             Check("开局没有成就", g.AchCount == 0, g.AchCount.ToString());
             Check("成就 id 唯一", UniqueAchIds(), null);
 
@@ -2257,6 +2260,122 @@ namespace PigTycoon
             System.IO.File.WriteAllText(old, "=== 养猪大亨 存档 v1.9 ===\r\n金币=6000\r\n[猪栏]\r\n[猪栏结束]\r\n=== 存档结束 ===\r\n");
             GameState o = SaveSystem.Load(old, out off, out err);
             Check("旧档无雇工", o != null && o.Staff.Count == 0 && o.DailyWage == 0, err);
+        }
+
+        // ================= v2.2 深加工与循环收入 =================
+
+        static void TestProcess()
+        {
+            Section("深加工");
+            GameState g = CalmGame();
+            g.Money = 100000;
+            Check("没屠宰场不能建车间", g.UpgradeProcess() != null, null);
+            g.SlaughterLv = 1;
+            Check("建车间成功", g.UpgradeProcess() == null && g.ProcessLv == 1, null);
+            Check("在制容量 100", Math.Abs(g.ProcessCapacity - 100) < 0.01, g.ProcessCapacity.ToString("0"));
+            Check("没白条不能投料", g.StartBatch(0, 20) != null, null);
+            g.ColdKg = 200;
+            Check("投料 50kg 腊肉", g.StartBatch(0, 50) == null, null);
+            Check("白条扣减", Math.Abs(g.ColdKg - 150) < 0.01, g.ColdKg.ToString("0"));
+            Check("容量不够被拒", g.StartBatch(0, 60) != null, null);
+            Check("品牌肉要声誉", g.StartBatch(2, 10) != null, null);
+            g.Reputation = 30;
+            Check("声誉够可做品牌肉", g.StartBatch(2, 10) == null, null);
+
+            // 腌 12 天出成品
+            GameState c = CalmGame();
+            c.Money = 100000;
+            c.SlaughterLv = 1;
+            c.UpgradeProcess();
+            c.ColdKg = 100;
+            c.StartBatch(0, 50);
+            c.Advance(1440 * 12, true);
+            Check("12 天出腊肉", c.ProcessDone == 1, c.ProcessDone.ToString());
+            Check("腊肉约 32.5kg（含损耗）", c.CureStock[0] > 31.5 && c.CureStock[0] < 32.6, c.CureStock[0].ToString("0.0"));
+            Check("第一挂腊肉成就", c.HasAch("process1"), null);
+            double price = c.ProductPrice(0);
+            Check("腊肉价 = 白条价 ×2.3", Math.Abs(price - c.ColdPricePerKg * 2.3) < 0.01, price.ToString("0.00"));
+            double stock = c.CureStock[0];
+            Check("出货成功", c.SellProduct(0) == null, null);
+            Check("加工收入入账", c.TotalProcessEarn > stock * price * 0.95, c.TotalProcessEarn.ToString("0"));
+            Check("出货后库存清空", c.CureStock[0] == 0, null);
+            Check("空库存出货被拒", c.SellProduct(0) != null, null);
+
+            // 冬季腊味溢价
+            GameState w = CalmGame();
+            w.SlaughterLv = 1;
+            w.Ticks = 1440 * 125;   // 冬季
+            Check("冬季腊肉 ×1.15", Math.Abs(w.ProductPrice(0) - w.ColdPricePerKg * 2.3 * Cfg.WinterCureMul) < 0.01, w.ProductPrice(0).ToString("0.00"));
+            Check("冬季香肠不溢价", Math.Abs(w.ProductPrice(1) - w.ColdPricePerKg * 1.9) < 0.01, null);
+
+            // 品牌肉成就
+            GameState b = CalmGame();
+            b.Money = 100000; b.SlaughterLv = 1; b.Reputation = 30;
+            b.UpgradeProcess();
+            b.CureStock[2] = 10;
+            b.SellProduct(2);
+            Check("品牌肉成就", b.HasAch("brand"), null);
+        }
+
+        static void TestCircular()
+        {
+            Section("循环收入");
+            GameState g = CalmGame();
+            g.Money = 50000;
+            g.BuyPig("土猪"); g.BuyPig("土猪");
+            g.Advance(1440, true);
+            Check("没设施不产有机肥", g.FertKg == 0, g.FertKg.ToString("0"));
+            g.ManureLv = 1;
+            g.Advance(1440, true);
+            Check("堆肥场产有机肥", g.FertKg > 0, g.FertKg.ToString("0.0"));
+            double fert = g.FertKg;
+            Check("卖有机肥成功", g.SellFert() == null, null);
+            Check("有机肥收入入账", Math.Abs(g.TotalFertEarn - fert * Cfg.FertPrice) < 0.01, g.TotalFertEarn.ToString("0.00"));
+            Check("卖完库存清空", g.FertKg == 0, null);
+            Check("不够一车被拒", g.SellFert() != null, null);
+
+            GameState bio = CalmGame();
+            bio.Money = 200000;
+            bio.BuyPig("土猪"); bio.BuyPig("土猪");
+            bio.ManureLv = 4;
+            bio.Advance(1440, true);
+            Check("沼气发电收入", Math.Abs(bio.BiogasEarn - 2 * Cfg.BiogasPerPig) < 0.01, bio.BiogasEarn.ToString("0.0"));
+            Check("沼气点亮成就", bio.HasAch("biogas"), null);
+        }
+
+        static void TestProcessSave()
+        {
+            Section("加工存档往返");
+            GameState g = CalmGame();
+            g.Money = 100000;
+            g.SlaughterLv = 1;
+            g.UpgradeProcess(); g.UpgradeProcess();
+            g.CureStock[0] = 32.5; g.CureStock[1] = 15; g.CureStock[2] = 8;
+            g.FertKg = 40;
+            g.TotalProcessEarn = 1200; g.ProcessDone = 3;
+            g.TotalFertEarn = 60; g.BiogasEarn = 80;
+            g.BrandSold = true;
+            ProcessBatch b = new ProcessBatch();
+            b.Id = 600; b.Product = 1; b.KgIn = 40; b.DaysLeft = 4;
+            g.Batches.Add(b);
+            string path = TestFile("process.txt");
+            string err;
+            Check("加工存档写入", SaveSystem.Save(g, path, out err), err);
+            double off;
+            GameState r = SaveSystem.Load(path, out off, out err);
+            Check("加工存档读回", r != null, err);
+            if (r != null)
+            {
+                Check("车间等级往返", r.ProcessLv == 2, r.ProcessLv.ToString());
+                Check("成品库存往返", Math.Abs(r.CureStock[0] - 32.5) < 0.01 && Math.Abs(r.CureStock[1] - 15) < 0.01, null);
+                Check("有机肥往返", Math.Abs(r.FertKg - 40) < 0.01, null);
+                Check("加工账本往返", Math.Abs(r.TotalProcessEarn - 1200) < 0.01 && r.ProcessDone == 3 && r.BrandSold, null);
+                Check("在制批次往返", r.Batches.Count == 1 && r.Batches[0].DaysLeft == 4 && r.Batches[0].Product == 1, null);
+            }
+            string old = TestFile("process_old.txt");
+            System.IO.File.WriteAllText(old, "=== 养猪大亨 存档 v1.9 ===\r\n金币=6000\r\n[猪栏]\r\n[猪栏结束]\r\n=== 存档结束 ===\r\n");
+            GameState o = SaveSystem.Load(old, out off, out err);
+            Check("旧档无加工", o != null && o.ProcessLv == 0 && o.Batches.Count == 0 && o.FertKg == 0, err);
         }
 
         static bool UniqueAchIds()

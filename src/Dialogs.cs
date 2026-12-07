@@ -1533,6 +1533,110 @@ namespace PigTycoon
         }
     }
 
+    // v2.2 深加工：车间 + 三种产品 + 循环收入
+    public class ProcessDialog : DarkDialog
+    {
+        private Label info, shopInfo, fertInfo;
+        private Label[] stockLbl = new Label[3];
+        private Button bUpgrade, bSellFert;
+        private Button[,] start = new Button[3, 2];
+        private Button[] sell = new Button[3];
+        private Timer refresh;
+
+        public ProcessDialog(GameState g, Action after)
+            : base(g, after, "深加工 · 腊味 / 香肠 / 品牌肉", 760, 730)
+        {
+            info = Line("", 9.5f, Color.FromArgb(242, 193, 78), true);
+            Body.Controls.Add(info);
+
+            Panel shop = Card(92);
+            Put(shop, "加工车间", 20, 8, 10.5f, Color.FromArgb(232, 240, 228), true);
+            shopInfo = Put(shop, "", 20, 32, 9f, Color.FromArgb(200, 214, 200), false);
+            bUpgrade = Button(shop, "扩建车间", ContentWidth - 180, 44, 160, 34, delegate
+            {
+                string err = G.UpgradeProcess();
+                if (err != null) { Warn(err); return; }
+                UpdateAll(); Changed();
+            }, Color.FromArgb(70, 86, 110));
+            Body.Controls.Add(shop);
+
+            for (int p = 0; p < 3; p++)
+            {
+                int prod = p;
+                Panel card = Card(112);
+                Put(card, Cfg.ProductName[p], 20, 8, 10.5f, Color.FromArgb(232, 240, 228), true);
+                Put(card, "得率 " + (Cfg.ProductYield[p] * 100).ToString("0") + "% · " + Cfg.ProductDays[p] + " 天 · 售价 ×" + Cfg.ProductMul[p].ToString("0.0")
+                    + (p == 0 ? "（冬季再 ×1.15）" : "") + (Cfg.ProductRep[p] > 0 ? " · 需声誉 " + Cfg.ProductRep[p].ToString("0") : ""),
+                    20, 30, 8.5f, Color.FromArgb(140, 150, 140), false);
+                stockLbl[p] = Put(card, "", 20, 52, 9f, Color.FromArgb(200, 214, 200), false);
+                start[p, 0] = Button(card, "投料 20kg", 20, 74, 110, 30, delegate { DoStart(prod, 20); }, Color.FromArgb(96, 84, 52));
+                start[p, 1] = Button(card, "投料 50kg", 140, 74, 110, 30, delegate { DoStart(prod, 50); }, Color.FromArgb(96, 84, 52));
+                sell[p] = Button(card, "出货", ContentWidth - 150, 74, 130, 30, delegate { DoSell(prod); }, Color.FromArgb(46, 92, 52));
+                Body.Controls.Add(card);
+            }
+
+            Panel circ = Card(100);
+            Put(circ, "循环收入 · 有机肥 / 沼气", 20, 8, 10.5f, Color.FromArgb(232, 240, 228), true);
+            Put(circ, "粪污设施消纳的粪转有机肥（¥0.5/kg）；沼气池（4 级）每天发电补贴", 20, 30, 8.5f, Color.FromArgb(140, 150, 140), false);
+            fertInfo = Put(circ, "", 20, 52, 9f, Color.FromArgb(200, 214, 200), false);
+            bSellFert = Button(circ, "卖有机肥", ContentWidth - 160, 56, 140, 32, delegate
+            {
+                string err = G.SellFert();
+                if (err != null) { Warn(err); return; }
+                UpdateAll(); Changed();
+            }, Color.FromArgb(46, 92, 52));
+            Body.Controls.Add(circ);
+
+            FootButton("关闭", delegate { Close(); });
+            UpdateAll();
+
+            refresh = new Timer();
+            refresh.Interval = 1000;
+            refresh.Tick += new EventHandler(delegate(object s, EventArgs e) { if (!IsDisposed) UpdateAll(); });
+            refresh.Start();
+            FormClosed += new FormClosedEventHandler(delegate(object s, FormClosedEventArgs e) { refresh.Stop(); refresh.Dispose(); });
+        }
+
+        private void DoStart(int prod, double kg)
+        {
+            string err = G.StartBatch(prod, kg);
+            if (err != null) { Warn(err); return; }
+            UpdateAll(); Changed();
+        }
+
+        private void DoSell(int prod)
+        {
+            string err = G.SellProduct(prod);
+            if (err != null) { Warn(err); return; }
+            UpdateAll(); Changed();
+        }
+
+        private void UpdateAll()
+        {
+            info.Text = "冷库白条 " + G.ColdKg.ToString("0") + "kg   ·   在制 " + G.InProcessKg.ToString("0") + "/" + G.ProcessCapacity.ToString("0") + "kg   ·   现金 " + Cfg.Money(G.Money);
+            shopInfo.Text = G.ProcessLv == 0 ? "还没建车间（需先有屠宰场）" : "Lv." + G.ProcessLv + " · 在制容量 " + G.ProcessCapacity.ToString("0") + "kg · 累计加工收入 " + Cfg.Money(G.TotalProcessEarn);
+            if (G.ProcessLv < Cfg.ProcessPrice.Length)
+            {
+                bUpgrade.Enabled = G.SlaughterLv >= 1 && G.Money >= Cfg.ProcessPrice[G.ProcessLv];
+                bUpgrade.Text = (G.ProcessLv == 0 ? "建车间 " : "扩建 ") + Cfg.Money(Cfg.ProcessPrice[G.ProcessLv]);
+            }
+            else { bUpgrade.Enabled = false; bUpgrade.Text = "已满级"; }
+
+            for (int p = 0; p < 3; p++)
+            {
+                stockLbl[p].Text = "库存 " + G.CureStock[p].ToString("0.0") + "kg · 现价 " + Cfg.Money2(G.ProductPrice(p)) + "/kg";
+                bool can = G.ProcessLv > 0 && G.Reputation >= Cfg.ProductRep[p];
+                start[p, 0].Enabled = can && G.ColdKg >= 20 && G.InProcessKg + 20 <= G.ProcessCapacity;
+                start[p, 1].Enabled = can && G.ColdKg >= 50 && G.InProcessKg + 50 <= G.ProcessCapacity;
+                sell[p].Enabled = G.CureStock[p] >= 0.1;
+                sell[p].Text = G.CureStock[p] >= 0.1 ? "出货 " + Cfg.Money(G.CureStock[p] * G.ProductPrice(p)) : "出货";
+            }
+
+            fertInfo.Text = "有机肥 " + G.FertKg.ToString("0") + "kg（值 " + Cfg.Money(G.FertKg * Cfg.FertPrice) + "）   ·   沼气累计 " + Cfg.Money(G.BiogasEarn) + (G.ManureLv >= 4 ? "（每日约 " + Cfg.Money(Math.Min(G.Pigs.Count, Cfg.BiogasCap) * Cfg.BiogasPerPig) + "）" : "（需沼气池）");
+            bSellFert.Enabled = G.FertKg >= 1;
+        }
+    }
+
     public class EventCardDialog : DarkDialog
     {
         private Panel card;

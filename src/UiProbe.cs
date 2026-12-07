@@ -147,10 +147,10 @@ namespace PigTycoon
 
             List<ActionButton> chips = new List<ActionButton>();
             for (int i = 0; i < acts.Count; i++) if (acts[i].Width == 66 || acts[i].Width == 76) chips.Add(acts[i]);
-            Check("中心栏有十一个入口按钮", chips.Count == 11, chips.Count + " 个");
+            Check("中心栏有十二个入口按钮", chips.Count == 12, chips.Count + " 个");
             string chipText = "";
             for (int i = 0; i < chips.Count; i++) chipText += chips[i].Text + " ";
-            Check("入口按钮含防疫/收猪/配种/日报/成就/生意/事件卡/选址/环保/金融/雇工", chipText.Contains("防疫") && chipText.Contains("收猪") && chipText.Contains("配种") && chipText.Contains("日报") && chipText.Contains("成就") && chipText.Contains("生意") && chipText.Contains("事件卡") && chipText.Contains("选址") && chipText.Contains("环保") && chipText.Contains("金融") && chipText.Contains("雇工"), chipText.Trim());
+            Check("入口按钮含防疫/收猪/配种/日报/成就/生意/事件卡/选址/环保/金融/雇工/加工", chipText.Contains("防疫") && chipText.Contains("收猪") && chipText.Contains("配种") && chipText.Contains("日报") && chipText.Contains("成就") && chipText.Contains("生意") && chipText.Contains("事件卡") && chipText.Contains("选址") && chipText.Contains("环保") && chipText.Contains("金融") && chipText.Contains("雇工") && chipText.Contains("加工"), chipText.Trim());
 
             List<SparkPanel> sparks = All<SparkPanel>(f);
             Check("行情卡带走势图", sparks.Count == 1, sparks.Count + " 个");
@@ -158,7 +158,7 @@ namespace PigTycoon
             int describedActions = 0;
             int lastActionBottom = 0;
             Control actionHost = null;
-            bool chipGrid = chips.Count == 11;
+            bool chipGrid = chips.Count == 12;
             for (int i = 0; i < acts.Count; i++)
             {
                 if (!string.IsNullOrEmpty(acts[i].Description))
@@ -199,7 +199,7 @@ namespace PigTycoon
             bool chipsInside = true;
             for (int i = 0; i < chips.Count; i++)
                 if (chips[i].Left < 0 || chips[i].Top < 0 || chips[i].Right > chips[i].Parent.ClientSize.Width || chips[i].Bottom > chips[i].Parent.ClientSize.Height) chipsInside = false;
-            Check("最小窗口下十一个入口均完整可见", chipsInside, null);
+            Check("最小窗口下十二个入口均完整可见", chipsInside, null);
             f.Size = normalSize;
             Application.DoEvents();
 
@@ -498,6 +498,19 @@ namespace PigTycoon
                 string sdshot = Shot(stf, "staff.png");
                 Check("雇工对话框可渲染", new System.IO.FileInfo(sdshot).Length > 8000, sdshot);
                 stf.Close();
+
+                // ---- 深加工：车间 + 三产品 + 循环 ----
+                ProcessDialog prc = new ProcessDialog(fg, null);
+                prc.CreateControl(); prc.Show(); Application.DoEvents();
+                Check("加工对话框打开", prc.IsHandleCreated, null);
+                List<Label> pdl = All<Label>(prc);
+                string procText = "";
+                for (int i = 0; i < pdl.Count; i++) procText += pdl[i].Text + "|";
+                Check("加工对话框列出三种产品", procText.Contains("腊肉") && procText.Contains("香肠") && procText.Contains("品牌冷鲜肉"), null);
+                Check("加工对话框含循环收入", procText.Contains("有机肥") && procText.Contains("沼气"), null);
+                string pdshot = Shot(prc, "process.png");
+                Check("加工对话框可渲染", new System.IO.FileInfo(pdshot).Length > 8000, pdshot);
+                prc.Close();
 
                 // ---- 防疫中心 ----
                 g.Money = 200000;

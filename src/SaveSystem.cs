@@ -163,6 +163,29 @@ namespace PigTycoon
                 sb.AppendLine("工资累计=" + g.TotalWagePay.ToString("0.##", CultureInfo.InvariantCulture));
                 sb.AppendLine("员工离职=" + g.StaffQuit.ToString());
                 sb.AppendLine("累计雇佣=" + g.StaffHired.ToString());
+                // v2.2 深加工与循环收入
+                sb.AppendLine("加工等级=" + g.ProcessLv.ToString());
+                sb.AppendLine("腊肉库存=" + g.CureStock[0].ToString("0.##", CultureInfo.InvariantCulture));
+                sb.AppendLine("香肠库存=" + g.CureStock[1].ToString("0.##", CultureInfo.InvariantCulture));
+                sb.AppendLine("冷鲜肉库存=" + g.CureStock[2].ToString("0.##", CultureInfo.InvariantCulture));
+                sb.AppendLine("有机肥库存=" + g.FertKg.ToString("0.##", CultureInfo.InvariantCulture));
+                sb.AppendLine("加工累计收入=" + g.TotalProcessEarn.ToString("0.##", CultureInfo.InvariantCulture));
+                sb.AppendLine("加工完成批数=" + g.ProcessDone.ToString());
+                sb.AppendLine("有机肥累计收入=" + g.TotalFertEarn.ToString("0.##", CultureInfo.InvariantCulture));
+                sb.AppendLine("沼气累计收入=" + g.BiogasEarn.ToString("0.##", CultureInfo.InvariantCulture));
+                sb.AppendLine("品牌肉已售=" + (g.BrandSold ? "1" : "0"));
+                sb.AppendLine("[加工]");
+                sb.AppendLine("# 编号|产品|投料kg|剩余天");
+                if (g.Batches != null)
+                {
+                    for (int i = 0; i < g.Batches.Count; i++)
+                    {
+                        ProcessBatch b = g.Batches[i];
+                        sb.AppendLine(b.Id.ToString() + "|" + b.Product.ToString() + "|" +
+                            b.KgIn.ToString("0.##", CultureInfo.InvariantCulture) + "|" + b.DaysLeft.ToString());
+                    }
+                }
+                sb.AppendLine("[加工结束]");
                 sb.AppendLine("[雇工]");
                 sb.AppendLine("# 编号|工种|名字|技能|欠薪天|工龄");
                 if (g.Staff != null)
@@ -330,6 +353,7 @@ namespace PigTycoon
                 List<string> manureLines = new List<string>();
                 List<string> futLines = new List<string>();
                 List<string> staffLines = new List<string>();
+                List<string> procLines = new List<string>();
                 int section = 0;
 
                 for (int i = 0; i < lines.Length; i++)
@@ -352,6 +376,8 @@ namespace PigTycoon
                     if (t == "[期货结束]") { section = 0; continue; }
                     if (t == "[雇工]") { section = 8; continue; }
                     if (t == "[雇工结束]") { section = 0; continue; }
+                    if (t == "[加工]") { section = 9; continue; }
+                    if (t == "[加工结束]") { section = 0; continue; }
                     if (t == "[日志]") { section = 2; continue; }
                     if (t == "[日志结束]") { section = 0; continue; }
                     if (t.StartsWith("#")) continue;
@@ -364,6 +390,7 @@ namespace PigTycoon
                     if (section == 6) { manureLines.Add(t); continue; }
                     if (section == 7) { futLines.Add(t); continue; }
                     if (section == 8) { staffLines.Add(t); continue; }
+                    if (section == 9) { procLines.Add(t); continue; }
                     int eq = t.IndexOf('=');
                     if (eq > 0)
                     {
@@ -636,6 +663,34 @@ namespace PigTycoon
                     for (int j = 0; j < g.Staff.Count; j++) if (g.Staff[j].Role == e.Role) roleN++;
                     if (roleN >= Cfg.StaffCap[e.Role]) continue;
                     g.Staff.Add(e);
+                }
+                // v2.2 深加工：旧档没有就是没这门生意
+                g.ProcessLv = Int(d, "加工等级", 0);
+                if (g.ProcessLv < 0) g.ProcessLv = 0;
+                if (g.ProcessLv > Cfg.ProcessPrice.Length) g.ProcessLv = Cfg.ProcessPrice.Length;
+                g.CureStock[0] = Num(d, "腊肉库存", 0);
+                g.CureStock[1] = Num(d, "香肠库存", 0);
+                g.CureStock[2] = Num(d, "冷鲜肉库存", 0);
+                for (int i = 0; i < 3; i++) if (g.CureStock[i] < 0) g.CureStock[i] = 0;
+                g.FertKg = Num(d, "有机肥库存", 0);
+                if (g.FertKg < 0) g.FertKg = 0;
+                g.TotalProcessEarn = Num(d, "加工累计收入", 0);
+                g.ProcessDone = Int(d, "加工完成批数", 0);
+                g.TotalFertEarn = Num(d, "有机肥累计收入", 0);
+                g.BiogasEarn = Num(d, "沼气累计收入", 0);
+                g.BrandSold = d.ContainsKey("品牌肉已售") && d["品牌肉已售"] == "1";
+                for (int i = 0; i < procLines.Count; i++)
+                {
+                    string[] bp = procLines[i].Split('|');
+                    if (bp.Length < 4) continue;
+                    ProcessBatch b = new ProcessBatch();
+                    int bid; if (!int.TryParse(bp[0], out bid)) continue;
+                    b.Id = bid;
+                    b.Product = Int2(bp[1], 0);
+                    b.KgIn = Num2(bp[2], 0);
+                    b.DaysLeft = Int2(bp[3], 0);
+                    if (b.Product < 0 || b.Product > 2 || b.KgIn <= 0 || b.DaysLeft <= 0) continue;
+                    g.Batches.Add(b);
                 }
             string ptype;
             if (d.TryGetValue("采购类型", out ptype) && ptype != null && ptype.Length > 0 && Cfg.GetPurchaseType(ptype) != null)
