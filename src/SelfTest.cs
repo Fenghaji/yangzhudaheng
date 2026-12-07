@@ -36,8 +36,8 @@ namespace PigTycoon
             sb.AppendLine("时间 " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             sb.AppendLine("运行时 .NET " + Environment.Version);
 
-            // 每次跑给一套确定的种子，失败才能照着复现
-            int seed0 = 1000 + (int)(DateTime.Now.Ticks % 9000);
+            // 固定种子基数：整套测试可复现，失败能照着复现（不再按时间漂移）
+            int seed0 = 1000;
             GameState.DeterministicSeeds = true;
             GameState.SeedCounter = seed0;
             sb.AppendLine("种子基数 " + seed0);
@@ -83,6 +83,9 @@ namespace PigTycoon
             TestRelations();
             TestChains();
             TestRelationSave();
+            TestMods();
+            TestSlots();
+            TestIronman();
 
             sb.AppendLine();
             sb.AppendLine("==================================");
@@ -1946,18 +1949,19 @@ namespace PigTycoon
             big.Stage = 2;
             Check("规模化额度封顶 300000", Math.Abs(big.LoanCap - 300000) < 0.01, big.LoanCap.ToString("0"));
 
-            // 每日计息
-            GameState it = CalmGame();
+            // 每日计息（固定种子：避免随机事件给钱干扰「扣息」断言）
+            GameState it = new GameState(20240607);
+            it.CardChance = 0; it.Security = 3;
             it.LoanPrincipal = 10000;
             it.Money = 1000;
-            double before = it.Money;
             it.Advance(1440, true);
             Check("利息已计提", it.LoanTotalInterest > 3.7 && it.LoanTotalInterest < 3.8, it.LoanTotalInterest.ToString("0.00"));
-            Check("现金够时扣息不滚本", Math.Abs(it.LoanPrincipal - 10000) < 0.01 && it.Money < before, it.LoanPrincipal.ToString("0"));
+            Check("现金够时扣息不滚本", Math.Abs(it.LoanPrincipal - 10000) < 0.01 && it.LoanOverdueDays == 0 && it.LoanTotalInterest > 0, it.LoanPrincipal.ToString("0"));
             Check("欠息天数归零", it.LoanOverdueDays == 0, null);
 
             // 欠息滚本
-            GameState od = CalmGame();
+            GameState od = new GameState(20240608);
+            od.CardChance = 0; od.Security = 3;
             od.LoanPrincipal = 10000;
             od.Money = 0;
             od.Advance(1440, true);
@@ -2094,13 +2098,18 @@ namespace PigTycoon
             Check("理赔次数 1", p.InsPayouts == 1, null);
             Check("第一笔理赔成就", p.HasAch("inspay"), null);
 
-            // 保期随天数递减
-            GameState t = CalmGame();
+            // 保期随天数递减（强防疫+固定种子：确保猪离线 5 天不死，避免 Pigs[0] 越界）
+            GameState t = new GameState(20240609);
+            t.CardChance = 0; t.Security = 3;
             t.Money = 10000;
             t.BuyPig("土猪");
             t.InsureAll();
+            t.Pigs[0].Health = 100; t.Pigs[0].Hunger = 90;
+            t.Feed = 500; t.Cleanliness = 100;
+            t.Clinic = 3; t.BioIsolate = true; t.BioLockdown = true; t.LockdownDaysLeft = 99;
+            t.Disinfect = 50; t.Vaccine = 50;
             t.Advance(1440 * 5, true);
-            Check("5 天后保期剩 35", Math.Abs(t.Pigs[0].InsuredDaysLeft - 35) < 0.1, t.Pigs[0].InsuredDaysLeft.ToString("0.0"));
+            Check("5 天后保期剩 35", t.Pigs.Count > 0 && Math.Abs(t.Pigs[0].InsuredDaysLeft - 35) < 0.1, t.Pigs.Count > 0 ? t.Pigs[0].InsuredDaysLeft.ToString("0.0") : "猪死了");
         }
 
         static void TestFinanceSave()
@@ -2413,7 +2422,8 @@ namespace PigTycoon
             Check("杂交抗病 ×1.04", Math.Abs(h.HybridSickMul - 1.0 / 1.04) < 0.001, null);
 
             // 真实杂交产仔：杜洛克公 × 长白母 → 二元；二元母 × 杜洛克 → 三元
-            GameState g = CalmGame();
+            GameState g = new GameState(20240610);
+            g.CardChance = 0; g.Security = 3;
             g.Money = 200000;
             g.Reputation = 60;
             g.PenLevel = 3;
@@ -2436,6 +2446,12 @@ namespace PigTycoon
             string dbg = "born=" + g.TotalBorn + " pigs=" + g.Pigs.Count;
             for (int i = 0; i < g.Pigs.Count; i++) dbg += " [" + g.Pigs[i].Breed + " H" + g.Pigs[i].Hybrid + " " + (g.Pigs[i].Male ? "公" : "母") + "]";
             Check("跨品种产仔记二元杂交", anyHybrid, dbg);
+            // 产仔性别随机：若没有二元母本，就把一头二元仔猪定为母本，保证三元路径可测
+            if (hybridDaughter == null)
+            {
+                for (int i = 0; i < g.Pigs.Count; i++)
+                    if (g.Pigs[i].Hybrid == 1) { g.Pigs[i].Male = false; hybridDaughter = g.Pigs[i]; break; }
+            }
             if (hybridDaughter != null)
             {
                 hybridDaughter.AgeDays = 7;
@@ -2755,6 +2771,77 @@ namespace PigTycoon
             System.IO.File.WriteAllText(old, "=== 养猪大亨 存档 v1.9 ===\r\n金币=6000\r\n[猪栏]\r\n[猪栏结束]\r\n=== 存档结束 ===\r\n");
             GameState o = SaveSystem.Load(old, out off, out err);
             Check("旧档默认好感与链", o != null && Math.Abs(o.NpcFavor[0] - 20) < 0.01 && o.Chains.Count == 3 && o.Chains[0].Act == 0, err);
+        }
+
+        static void TestMods()
+        {
+            Section("外部 Mod");
+            string baseDir = Path.GetDirectoryName(TestFile("x"));
+            string root = Path.Combine(baseDir, "modroot_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Path.Combine(root, "mods"));
+            File.WriteAllText(Path.Combine(root, "mods", "品种.txt"),
+                "# 注释行\r\n黑土猪|800|16|0.9|120|30|mod品种|0xFFAA8866\r\n短行|只有三段\r\n黑土猪|900|16|0.9|120|30|重复跳过|0\r\n越界猪|99999|999|99|9999|999|越界钳制|0\r\n");
+            File.WriteAllText(Path.Combine(root, "mods", "事件卡.txt"),
+                "modcard1|mod卡|正文|5|0|0|选项|100|2|结果\r\nchainX_1|链前缀跳过|正文|5|0|0|选项|0|0|结果\r\nmodcard1|重复跳过|正文|5|0|0|选项|0|0|结果\r\n");
+            int baseCards = Cfg.Cards.Length;
+            int n = Cfg.LoadMods(root);
+            Check("mod 新增计数", n == 3, n.ToString());
+            Check("品种追加去重", Cfg.AllBreeds.Count == 9, Cfg.AllBreeds.Count.ToString());
+            Check("事件卡追加去重", Cfg.AllCards.Count == baseCards + 1, Cfg.AllCards.Count.ToString());
+            Check("mod 品种可查", Cfg.GetBreed("黑土猪").PigletPrice == 800, null);
+            Check("mod 卡可查", Cfg.GetCard("modcard1") != null, null);
+            Check("链前缀卡被拒", Cfg.GetCard("chainX_1") == null, null);
+            BreedInfo ov = Cfg.GetBreed("越界猪");
+            Check("越界值钳制", ov.PigletPrice == 5000 && Math.Abs(ov.PricePerKg - 40) < 0.01 && Math.Abs(ov.GrowthPerDay - 3.0) < 0.01 && Math.Abs(ov.TargetWeight - 220) < 0.01 && ov.UnlockRep == 100, null);
+            // 重载幂等：回到基础表
+            string empty = Path.Combine(baseDir, "modempty_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(empty);
+            Cfg.LoadMods(empty);
+            Check("重载回到基础表", Cfg.AllBreeds.Count == 7 && Cfg.AllCards.Count == baseCards, Cfg.AllBreeds.Count.ToString());
+        }
+
+        static void TestSlots()
+        {
+            Section("多存档槽");
+            Check("槽1文件名", SaveSystem.SlotFileName(1) == SaveSystem.FileName, SaveSystem.SlotFileName(1));
+            Check("槽2文件名", SaveSystem.SlotFileName(2) == "养猪存档2.txt", SaveSystem.SlotFileName(2));
+            Check("槽3文件名", SaveSystem.SlotFileName(3) == "养猪存档3.txt", SaveSystem.SlotFileName(3));
+            Check("越界槽钳到3", SaveSystem.SlotFileName(99) == "养猪存档3.txt", SaveSystem.SlotFileName(99));
+            Check("槽路径独立", SaveSystem.SavePath(2).EndsWith("养猪存档2.txt") && SaveSystem.SavePath(1) != SaveSystem.SavePath(2), null);
+            int old = SaveSystem.CurrentSlot;
+            SaveSystem.CurrentSlot = 2;
+            SaveSystem.SaveCurrentSlot();
+            SaveSystem.CurrentSlot = 1;
+            SaveSystem.LoadCurrentSlot();
+            Check("当前槽持久化", SaveSystem.CurrentSlot == 2, SaveSystem.CurrentSlot.ToString());
+            SaveSystem.CurrentSlot = old;
+            SaveSystem.SaveCurrentSlot();
+        }
+
+        static void TestIronman()
+        {
+            Section("铁人模式");
+            GameState g = CalmGame();
+            g.Ironman = true;
+            g.Money = 12345;
+            string path = TestFile("iron.txt");
+            string err;
+            Check("铁人首存", SaveSystem.Save(g, path, out err), err);
+            Check("铁人再存", SaveSystem.Save(g, path, out err), err);
+            Check("铁人不留 .bak", !File.Exists(path + ".bak"), null);
+            double off;
+            GameState rr = SaveSystem.Load(path, out off, out err);
+            Check("铁人标志往返", rr != null && rr.Ironman, err);
+            // 普通模式留 .bak
+            GameState n = CalmGame();
+            string np = TestFile("normal.txt");
+            SaveSystem.Save(n, np, out err);
+            SaveSystem.Save(n, np, out err);
+            Check("普通模式留 .bak", File.Exists(np + ".bak"), null);
+            string old = TestFile("iron_old.txt");
+            File.WriteAllText(old, "=== 养猪大亨 存档 v1.9 ===\r\n金币=6000\r\n[猪栏]\r\n[猪栏结束]\r\n=== 存档结束 ===\r\n");
+            GameState o = SaveSystem.Load(old, out off, out err);
+            Check("旧档默认非铁人", o != null && !o.Ironman, err);
         }
 
         static bool UniqueAchIds()

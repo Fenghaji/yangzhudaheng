@@ -277,6 +277,7 @@ namespace PigTycoon
         public bool ChallengeMode;
         public List<string> Traits = new List<string>();
         public bool ChallengeOver;
+        public bool Ironman;   // 铁人：禁手动存档/切槽/.bak，一旦开启不可关
 
         // ---- v2.5 关系网 + 剧情链 ----
         public double[] NpcFavor = new double[4];
@@ -2689,9 +2690,9 @@ namespace PigTycoon
             int roll = Rnd.Next(100);
             if (roll < 70) return motherBreed;
             List<string> pool = new List<string>();
-            for (int i = 0; i < Cfg.Breeds.Length; i++)
+            for (int i = 0; i < Cfg.AllBreeds.Count; i++)
             {
-                if (Reputation >= Cfg.Breeds[i].UnlockRep) pool.Add(Cfg.Breeds[i].Name);
+                if (Reputation >= Cfg.AllBreeds[i].UnlockRep) pool.Add(Cfg.AllBreeds[i].Name);
             }
             if (pool.Count == 0) return motherBreed;
             return pool[Rnd.Next(pool.Count)];
@@ -2925,7 +2926,7 @@ namespace PigTycoon
         // 出卡：条件够（声誉/存栏）且最近没翻过，先只写进 PendingCard，等玩家做决定
         private bool DrawCard()
         {
-            EventCard[] all = Cfg.Cards;
+            EventCard[] all = Cfg.AllCards.ToArray();
             int total = 0;
             for (int i = 0; i < all.Length; i++) total += all[i].Weight;
             if (total <= 0) return false;

@@ -1,5 +1,8 @@
 using System;
 using System.Drawing;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
 
 namespace PigTycoon
 {
@@ -304,7 +307,7 @@ namespace PigTycoon
         public const double StartFeed = 100.0;
         public const double BaseFeedPrice = 3.5;
         public const int MaxOfflineHours = 8;
-        public const string Version = "2.5";
+        public const string Version = "2.6";
 
         // ---- 四季：1 游戏年 = 160 天（与猪周期同长），每季 40 天 ----
         // 现实锚点：猪最适 18~22℃，>28℃ 热应激减食，冬季呼吸道与腹泻高发
@@ -692,9 +695,9 @@ public static PurchaseType GetPurchaseType(string id)
 
         public static EventCard GetCard(string id)
         {
-            for (int i = 0; i < Cards.Length; i++)
+            for (int i = 0; i < AllCards.Count; i++)
             {
-                if (Cards[i].Id == id) return Cards[i];
+                if (AllCards[i].Id == id) return AllCards[i];
             }
             return null;
         }
@@ -1037,13 +1040,115 @@ public static PurchaseType GetPurchaseType(string id)
             "豆芽", "欢喜", "顺子", "糖糖", "墩墩", "小胖", "阿宝", "满仓", "铁蛋", "豌豆"
         };
 
+        // ---- v2.6 外部 mod：基础表 + mods 目录追加，迭代一律走 All* ----
+        public static readonly List<BreedInfo> AllBreeds = new List<BreedInfo>(Breeds);
+        public static readonly List<EventCard> AllCards = new List<EventCard>(Cards);
+        public static int ModBreeds, ModCards;
+
+        // 重载 mod：先回到基础表再追加，幂等；返回新增条目数
+        public static int LoadMods(string dir)
+        {
+            AllBreeds.Clear(); AllBreeds.AddRange(Breeds);
+            AllCards.Clear(); AllCards.AddRange(Cards);
+            ModBreeds = 0; ModCards = 0;
+            string md = Path.Combine(dir, "mods");
+            ModBreeds = LoadBreedMod(Path.Combine(md, "品种.txt"));
+            ModCards = LoadCardMod(Path.Combine(md, "事件卡.txt"));
+            return ModBreeds + ModCards;
+        }
+
+        private static double MNum(string s, double def)
+        {
+            double v;
+            if (double.TryParse(s, NumberStyles.Any, CultureInfo.InvariantCulture, out v)) return v;
+            return def;
+        }
+        private static int MInt(string s, int def)
+        {
+            int v;
+            if (int.TryParse(s, out v)) return v;
+            return def;
+        }
+        private static double MClamp(double v, double lo, double hi)
+        {
+            if (v < lo) return lo;
+            if (v > hi) return hi;
+            return v;
+        }
+
+        // 品种.txt 每行：名字|仔猪价|每公斤价|日长势|目标体重|解锁声誉|描述|色调
+        private static int LoadBreedMod(string path)
+        {
+            if (!File.Exists(path)) return 0;
+            int n = 0;
+            string[] lines;
+            try { lines = File.ReadAllLines(path); } catch { return 0; }
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string t = lines[i].Trim();
+                if (t.Length == 0 || t.StartsWith("#")) continue;
+                string[] p = t.Split('|');
+                if (p.Length < 8) continue;
+                string name = p[0].Trim();
+                if (name.Length == 0 || name.Length > 12) continue;
+                bool dupe = false;
+                for (int j = 0; j < AllBreeds.Count; j++) if (AllBreeds[j].Name == name) dupe = true;
+                if (dupe) continue;
+                int piglet = (int)MClamp(MInt(p[1], 600), 100, 5000);
+                double perKg = MClamp(MNum(p[2], 14), 5, 40);
+                double growth = MClamp(MNum(p[3], 0.8), 0.3, 3.0);
+                double target = MClamp(MNum(p[4], 110), 60, 220);
+                int rep = (int)MClamp(MInt(p[5], 20), 0, 100);
+                string desc = p[6].Trim();
+                int tint = MInt(p[7], unchecked((int)0xFFC8A060));
+                AllBreeds.Add(new BreedInfo(name, piglet, perKg, growth, target, rep, desc, tint));
+                n++;
+            }
+            return n;
+        }
+
+        // 事件卡.txt 每行：id|标题|正文|权重|声誉门槛|存栏门槛|选项标签|钱|声誉|结果
+        private static int LoadCardMod(string path)
+        {
+            if (!File.Exists(path)) return 0;
+            int n = 0;
+            string[] lines;
+            try { lines = File.ReadAllLines(path); } catch { return 0; }
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string t = lines[i].Trim();
+                if (t.Length == 0 || t.StartsWith("#")) continue;
+                string[] p = t.Split('|');
+                if (p.Length < 10) continue;
+                string id = p[0].Trim();
+                if (id.Length == 0 || id.Length > 24 || id.StartsWith("chain")) continue;
+                bool dupe = false;
+                for (int j = 0; j < AllCards.Count; j++) if (AllCards[j].Id == id) dupe = true;
+                if (dupe) continue;
+                string title = p[1].Trim();
+                string body = p[2].Trim();
+                if (title.Length == 0) continue;
+                int weight = (int)MClamp(MInt(p[3], 5), 1, 20);
+                double repMin = MClamp(MNum(p[4], 0), 0, 100);
+                int pigsMin = (int)MClamp(MInt(p[5], 0), 0, 50);
+                string label = p[6].Trim();
+                double money = MClamp(MNum(p[7], 0), -50000, 50000);
+                double rep = MClamp(MNum(p[8], 0), -20, 20);
+                string result = p[9].Trim();
+                EventChoice ch = new EventChoice(label.Length > 0 ? label : "确定", "", money, rep, result);
+                AllCards.Add(new EventCard(id, title, body, weight, repMin, pigsMin, new EventChoice[] { ch }));
+                n++;
+            }
+            return n;
+        }
+
         public static BreedInfo GetBreed(string name)
         {
-            for (int i = 0; i < Breeds.Length; i++)
+            for (int i = 0; i < AllBreeds.Count; i++)
             {
-                if (Breeds[i].Name == name) return Breeds[i];
+                if (AllBreeds[i].Name == name) return AllBreeds[i];
             }
-            return Breeds[0];
+            return AllBreeds[0];
         }
 
         public static string Money(double v)

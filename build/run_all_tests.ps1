@@ -8,6 +8,9 @@ function Purge {
   # 三套测试程序的 BaseDirectory 都在 build；只清理测试存档，绝不碰玩家根目录存档。
   Remove-Item (Join-Path $b "养猪存档.txt") -ErrorAction SilentlyContinue
   Remove-Item (Join-Path $b "养猪存档.txt.bak") -ErrorAction SilentlyContinue
+  Remove-Item (Join-Path $b "养猪存档2.txt") -ErrorAction SilentlyContinue
+  Remove-Item (Join-Path $b "养猪存档3.txt") -ErrorAction SilentlyContinue
+  Remove-Item (Join-Path $b "当前槽位.txt") -ErrorAction SilentlyContinue
   Remove-Item (Join-Path $b "崩溃日志.txt") -ErrorAction SilentlyContinue
 }
 

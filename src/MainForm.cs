@@ -473,6 +473,8 @@ namespace PigTycoon
         public MainForm()
         {
             BuildUi();
+            SaveSystem.LoadCurrentSlot();
+            Cfg.LoadMods(SaveSystem.ResolveDir());
             LoadOrNew();
             tick = new Timer();
             tick.Interval = 250;

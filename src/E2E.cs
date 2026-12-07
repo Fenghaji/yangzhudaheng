@@ -25,6 +25,7 @@ namespace PigTycoon
             sb.AppendLine();
 
             // 清掉旧档，保证从零开始
+            SaveSystem.CurrentSlot = 1;
             try { System.IO.File.Delete(SaveSystem.SavePath()); } catch { }
             try { System.IO.File.Delete(SaveSystem.SavePath() + ".bak"); } catch { }
 
@@ -198,6 +199,7 @@ namespace PigTycoon
             C("存档含挑战模式键", txt.Contains("挑战模式="), null);
             C("存档含剧情段", txt.Contains("[剧情]"), null);
             C("存档含好感键", txt.Contains("好感="), null);
+            C("存档含铁人键", txt.Contains("铁人模式="), null);
 
             int pigsBefore = g1.Pigs.Count;
             string firstPig = g1.Pigs[0].Name;

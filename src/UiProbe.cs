@@ -73,6 +73,7 @@ namespace PigTycoon
             sb.AppendLine();
 
             // 清掉旧档，保证从零开局（否则会自动读档，断言全部失真）
+            SaveSystem.CurrentSlot = 1;
             try { System.IO.File.Delete(SaveSystem.SavePath()); } catch { }
             try { System.IO.File.Delete(SaveSystem.SavePath() + ".bak"); } catch { }
 

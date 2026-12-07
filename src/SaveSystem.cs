@@ -9,6 +9,15 @@ namespace PigTycoon
     public static class SaveSystem
     {
         public const string FileName = "养猪存档.txt";
+        public const int MaxSlot = 3;
+        public static int CurrentSlot = 1;
+
+        public static string SlotFileName(int slot)
+        {
+            if (slot <= 1) return FileName;
+            if (slot > MaxSlot) slot = MaxSlot;
+            return "养猪存档" + slot.ToString() + ".txt";
+        }
 
         public static string ResolveDir()
         {
@@ -30,7 +39,36 @@ namespace PigTycoon
 
         public static string SavePath()
         {
-            return Path.Combine(ResolveDir(), FileName);
+            return Path.Combine(ResolveDir(), SlotFileName(CurrentSlot));
+        }
+
+        public static string SavePath(int slot)
+        {
+            return Path.Combine(ResolveDir(), SlotFileName(slot));
+        }
+
+        public static string SlotMetaPath()
+        {
+            return Path.Combine(ResolveDir(), "当前槽位.txt");
+        }
+
+        public static void LoadCurrentSlot()
+        {
+            try
+            {
+                string p = SlotMetaPath();
+                if (File.Exists(p))
+                {
+                    int v;
+                    if (int.TryParse(File.ReadAllText(p).Trim(), out v) && v >= 1 && v <= MaxSlot) CurrentSlot = v;
+                }
+            }
+            catch { }
+        }
+
+        public static void SaveCurrentSlot()
+        {
+            try { File.WriteAllText(SlotMetaPath(), CurrentSlot.ToString()); } catch { }
         }
 
         public static bool Exists()
@@ -189,6 +227,7 @@ namespace PigTycoon
                 sb.AppendLine("挑战模式=" + (g.ChallengeMode ? "1" : "0"));
                 sb.AppendLine("特质=" + string.Join("|", g.Traits.ToArray()));
                 sb.AppendLine("挑战结束=" + (g.ChallengeOver ? "1" : "0"));
+                sb.AppendLine("铁人模式=" + (g.Ironman ? "1" : "0"));
                 sb.AppendLine("夺冠次数=" + g.ContestWins.ToString());
                 sb.AppendLine("上年记录=" + g.LastYear.ToString());
                 sb.AppendLine("终身收入=" + g.LifeIncome.ToString("0.##", CultureInfo.InvariantCulture));
@@ -360,7 +399,7 @@ namespace PigTycoon
                 sb.AppendLine("[日志结束]");
                 sb.AppendLine("=== 存档结束 ===");
 
-                if (File.Exists(path)) File.Copy(path, path + ".bak", true);
+                if (File.Exists(path) && !g.Ironman) File.Copy(path, path + ".bak", true);
                 File.WriteAllText(path, sb.ToString(), new UTF8Encoding(true));
                 return true;
             }
@@ -884,6 +923,7 @@ namespace PigTycoon
                 // v2.4 对手 / 年报 / 肉鸽：旧档没有就按默认三家对手补
                 g.ChallengeMode = d.ContainsKey("挑战模式") && d["挑战模式"] == "1";
                 g.ChallengeOver = d.ContainsKey("挑战结束") && d["挑战结束"] == "1";
+                g.Ironman = d.ContainsKey("铁人模式") && d["铁人模式"] == "1";
                 g.Traits.Clear();
                 string traitRaw = Str(d, "特质", "");
                 if (traitRaw.Length > 0)

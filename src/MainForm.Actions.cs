@@ -290,6 +290,11 @@ namespace PigTycoon
 
         private void DoSave(bool notify)
         {
+            if (notify && g.Ironman)
+            {
+                MessageBox.Show(this, "铁人模式禁止手动存档。\r\n进度会在退出时自动保存，且不留 .bak 回档。", "铁人模式", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
             string err;
             string path = SaveSystem.SavePath();
             if (SaveSystem.Save(g, path, out err))
@@ -336,6 +341,29 @@ namespace PigTycoon
                 catch (Exception ex) { MessageBox.Show(this, ex.Message); }
             });
             m.Items.Add(read);
+
+            ToolStripMenuItem slots = new ToolStripMenuItem("存档槽（当前 " + SaveSystem.CurrentSlot + "）");
+            for (int s = 1; s <= SaveSystem.MaxSlot; s++)
+            {
+                int slot = s;
+                ToolStripMenuItem it = new ToolStripMenuItem("槽 " + slot + (slot == SaveSystem.CurrentSlot ? "（当前）" : ""));
+                it.Click += new EventHandler(delegate(object ss, EventArgs ee) { SwitchSlot(slot); });
+                slots.DropDownItems.Add(it);
+            }
+            m.Items.Add(slots);
+
+            ToolStripMenuItem iron = new ToolStripMenuItem(g.Ironman ? "铁人模式：开（不可关）" : "铁人模式：关");
+            iron.Click += new EventHandler(delegate(object s, EventArgs e) { ToggleIronman(); });
+            m.Items.Add(iron);
+
+            ToolStripMenuItem mod = new ToolStripMenuItem("重载 Mod（" + Cfg.ModBreeds + " 品种 / " + Cfg.ModCards + " 卡）");
+            mod.Click += new EventHandler(delegate(object s, EventArgs e)
+            {
+                int n = Cfg.LoadMods(SaveSystem.ResolveDir());
+                MessageBox.Show(this, "已重载 mods 目录，新增 " + n + " 条（品种 " + Cfg.ModBreeds + " / 事件卡 " + Cfg.ModCards + "）。", "Mod", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                RefreshAll();
+            });
+            m.Items.Add(mod);
 
             m.Items.Add(new ToolStripSeparator());
 
@@ -459,6 +487,54 @@ namespace PigTycoon
             RefreshAll();
             FlushLog();
             afterLocked = false;
+        }
+
+        // 切换存档槽：先存当前，再读目标槽（没有就新开）
+        private void SwitchSlot(int slot)
+        {
+            if (g.Ironman) { MessageBox.Show(this, "铁人模式禁止切换存档槽。", "铁人模式", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+            if (slot == SaveSystem.CurrentSlot) return;
+            DialogResult r = MessageBox.Show(this,
+                "切换到存档槽 " + slot + "？\r\n会先自动保存当前槽 " + SaveSystem.CurrentSlot + " 的进度。",
+                "切换存档槽", MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
+            if (r != DialogResult.OK) return;
+            DoSave(false);
+            SaveSystem.CurrentSlot = slot;
+            SaveSystem.SaveCurrentSlot();
+            afterLocked = true;
+            string path = SaveSystem.SavePath();
+            GameState loaded = null;
+            if (File.Exists(path))
+            {
+                double off; string err;
+                loaded = SaveSystem.Load(path, out off, out err);
+            }
+            g = loaded != null ? loaded : new GameState();
+            if (loaded == null) g.AddLog("存档槽 " + slot + " 开张，一切从头开始。");
+            lastLogCount = 0;
+            lastSig = "";
+            log.ClearLog();
+            paused = false;
+            btnPause.Text = "暂停";
+            SetSpeed(1.0);
+            RefreshAll();
+            FlushLog();
+            afterLocked = false;
+        }
+
+        // 铁人一旦开启不可关闭
+        private void ToggleIronman()
+        {
+            if (g.Ironman) { MessageBox.Show(this, "铁人模式一旦开启就不能关闭，这一局只能一条道走到黑。", "铁人模式", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+            DialogResult r = MessageBox.Show(this,
+                "开启铁人模式？\r\n· 禁止手动存档（仅退出时自动保存）\r\n· 禁止切换存档槽\r\n· 不再生成 .bak 回档\n\r\n开启后不可关闭。确定吗？",
+                "铁人模式", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning);
+            if (r != DialogResult.OK) return;
+            g.Ironman = true;
+            g.AddLog("【铁人】铁人模式开启：不手动存档、不回档、不切槽。");
+            DoSave(false);
+            RefreshAll();
+            FlushLog();
         }
     }
 

@@ -155,9 +155,9 @@ namespace PigTycoon
             Body.Controls.Add(money);
             UpdateMoney();
 
-            for (int i = 0; i < Cfg.Breeds.Length; i++)
+            for (int i = 0; i < Cfg.AllBreeds.Count; i++)
             {
-                BreedInfo b = Cfg.Breeds[i];
+                BreedInfo b = Cfg.AllBreeds[i];
                 Panel card = Card(80);
 
                 Panel swatch = new Panel();
@@ -1715,9 +1715,9 @@ namespace PigTycoon
             }
 
             string li = "";
-            for (int i = 0; i < Cfg.Breeds.Length; i++)
+            for (int i = 0; i < Cfg.AllBreeds.Count; i++)
             {
-                string bn = Cfg.Breeds[i].Name;
+                string bn = Cfg.AllBreeds[i].Name;
                 int n = G.LineOf(bn);
                 bool done = G.HasLine(bn);
                 li += (done ? "★ " : "· ") + bn + "  " + (done ? "已育成（售价 ×1.06）" : n + "/" + Cfg.LineGoal) + "\r\n";
