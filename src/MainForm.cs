@@ -179,6 +179,72 @@ namespace PigTycoon
         }
     }
 
+    // v2.7 方案B：顶部 KPI 大卡（大数字 + 同比箭头 + 迷你走势）
+    public class KpiCard : Panel
+    {
+        public Label Cap;
+        public Label Val;
+        public Label Delta;
+        public SparkPanel Spark;
+        public Color AccentColor = DashboardPalette.Positive;
+
+        public KpiCard(string caption)
+        {
+            BackColor = DashboardPalette.Panel;
+            Height = 92;
+            Margin = new Padding(0, 0, 8, 0);
+            Cap = new Label();
+            Cap.Text = caption;
+            Cap.ForeColor = Color.FromArgb(155, 171, 157);
+            Cap.BackColor = Color.Transparent;
+            Cap.Font = new Font("Microsoft YaHei UI", 8.5f);
+            Cap.AutoSize = false;
+            Cap.AutoEllipsis = true;
+            Cap.Dock = DockStyle.Top;
+            Cap.Height = 20;
+            Cap.Padding = new Padding(12, 5, 8, 0);
+            Val = new Label();
+            Val.Text = "-";
+            Val.ForeColor = DashboardPalette.Text;
+            Val.BackColor = Color.Transparent;
+            Val.Font = new Font("Microsoft YaHei UI", 16f, FontStyle.Bold);
+            Val.AutoSize = false;
+            Val.AutoEllipsis = true;
+            Val.Dock = DockStyle.Fill;
+            Val.TextAlign = ContentAlignment.MiddleLeft;
+            Val.Padding = new Padding(12, 0, 4, 0);
+            Delta = new Label();
+            Delta.Text = "";
+            Delta.ForeColor = DashboardPalette.Muted;
+            Delta.BackColor = Color.Transparent;
+            Delta.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
+            Delta.AutoSize = false;
+            Delta.Dock = DockStyle.Right;
+            Delta.Width = 46;
+            Delta.TextAlign = ContentAlignment.MiddleRight;
+            Delta.Padding = new Padding(0, 0, 10, 0);
+            Spark = new SparkPanel();
+            Spark.Dock = DockStyle.Bottom;
+            Spark.Height = 26;
+            Spark.LineColor = DashboardPalette.Primary;
+            Controls.Add(Val);
+            Controls.Add(Delta);
+            Controls.Add(Spark);
+            Controls.Add(Cap);
+            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            Color accent = AccentColor == Color.Empty ? DashboardPalette.Positive : AccentColor;
+            using (SolidBrush b = new SolidBrush(accent))
+                e.Graphics.FillRectangle(b, new Rectangle(0, 0, 4, Height));
+            using (Pen p = new Pen(DashboardPalette.Blend(DashboardPalette.Border, accent, 0.30)))
+                e.Graphics.DrawRectangle(p, new Rectangle(0, 0, Width - 1, Height - 1));
+        }
+    }
+
     public class ActionButton : Button
     {
         public Color AccentColor = DashboardPalette.Positive;
@@ -186,6 +252,7 @@ namespace PigTycoon
         private Color baseBackColor;
         private bool hovering;
         private bool pressed;
+        public bool LeftAlignSingle;
         private readonly Font titleFont = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
         private readonly Font detailFont = new Font("Microsoft YaHei UI", 8f, FontStyle.Regular);
 
@@ -268,9 +335,9 @@ namespace PigTycoon
             }
             else
             {
-                Rectangle textRect = new Rectangle(8, 0, Width - 12, Height);
+                Rectangle textRect = new Rectangle(LeftAlignSingle ? 14 : 8, 0, Width - (LeftAlignSingle ? 20 : 12), Height);
                 TextRenderer.DrawText(e.Graphics, Text, Font, textRect, titleColor,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                    (LeftAlignSingle ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter) | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
             }
             if (Focused && ShowFocusCues)
             {
@@ -464,6 +531,14 @@ namespace PigTycoon
         private DataGridView grid;
         private LogPanel log;
         private SparkPanel spark;
+        private SparkPanel trendPanel;
+        private KpiCard kMoney, kHerd, kNet, kPrice, kSeason;
+        private FlowLayoutPanel navRail;
+        private readonly List<double> hMoney = new List<double>();
+        private readonly List<double> hHerd = new List<double>();
+        private readonly List<double> hNet = new List<double>();
+        private readonly List<double> hPrice = new List<double>();
+        private int kpiDay = -1;
         private List<FloatingText> floats = new List<FloatingText>();
         private Timer floatTimer;
         private bool soundOn = true;
@@ -536,7 +611,7 @@ namespace PigTycoon
 
             Panel bottom = new Panel();
             bottom.Dock = DockStyle.Bottom;
-            bottom.Height = 170;
+            bottom.Height = 132;
             bottom.Padding = new Padding(18, 0, 18, 14);
             bottom.BackColor = DashboardPalette.Canvas;
 
@@ -553,14 +628,24 @@ namespace PigTycoon
                     e.Graphics.FillRectangle(accent, new Rectangle(0, header.Height - 3, 150, 2));
             });
 
+            // v2.7 方案B：标题栏之下加一条 KPI 大卡横条（现金/存栏/今日净利/猪价/季节）
+            Panel kpi = new Panel();
+            kpi.Dock = DockStyle.Top;
+            kpi.Height = 92;
+            kpi.Padding = new Padding(18, 8, 18, 6);
+            kpi.BackColor = DashboardPalette.Canvas;
+            BuildKpi(kpi);
+
             Controls.Add(center);
             Controls.Add(left);
             Controls.Add(right);
             Controls.Add(bottom);
+            Controls.Add(kpi);
             Controls.Add(header);
 
             BuildGrid(center);
             BuildCenterHeader(center);
+            BuildTrend(center);
 
             Label title = new Label();
             title.Text = "养猪大亨";
@@ -696,7 +781,7 @@ namespace PigTycoon
         {
             Panel bar = new Panel();
             bar.Dock = DockStyle.Top;
-            bar.Height = 136;
+            bar.Height = 38;
             bar.BackColor = Color.FromArgb(24, 30, 26);
             bar.Paint += new PaintEventHandler(delegate(object s, PaintEventArgs e)
             {
@@ -739,53 +824,7 @@ namespace PigTycoon
                 lblTableSum.Width = Math.Max(100, heading.Width - 124);
             });
 
-            // 高级入口独立成三行，不再和“存栏明细”及统计摘要抢同一行。
-            TableLayoutPanel nav = new TableLayoutPanel();
-            nav.Location = new Point(0, 38);
-            nav.Size = new Size(bar.Width, bar.Height - 38);
-            nav.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            nav.ColumnCount = 5;
-            nav.RowCount = 3;
-            nav.Padding = new Padding(12, 2, 12, 4);
-            nav.BackColor = bar.BackColor;
-            for (int i = 0; i < 5; i++) nav.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20f));
-            nav.RowStyles.Add(new RowStyle(SizeType.Percent, 33.34f));
-            nav.RowStyles.Add(new RowStyle(SizeType.Percent, 33.33f));
-            nav.RowStyles.Add(new RowStyle(SizeType.Percent, 33.33f));
-            bar.Controls.Add(nav);
-
-            Button bOffer = MakeChip("收猪", delegate { OpenOffers(); }, DashboardPalette.Primary);
-            Button bEpi = MakeChip("防疫", delegate { OpenEpidemic(); }, Color.FromArgb(229, 120, 110));
-            Button bBreed = MakeChip("配种", delegate { OpenBreed(); }, Color.FromArgb(229, 140, 170));
-            Button bBiz = MakeChip("生意", delegate { OpenBusiness(); }, Color.FromArgb(214, 170, 120));
-            Button bCard = MakeChip("事件卡", delegate { OpenEventCard(); }, Color.FromArgb(196, 160, 240));
-            Button bFarm = MakeChip("选址", delegate { OpenFarm(); }, Color.FromArgb(150, 200, 160));
-            Button bWaste = MakeChip("环保", delegate { OpenManure(); }, Color.FromArgb(160, 190, 120));
-            Button bDay = MakeChip("日报", delegate { OpenDaily(); }, DashboardPalette.Secondary);
-            Button bAch = MakeChip("成就", delegate { OpenAchievements(); }, DashboardPalette.Opportunity);
-            Button bFin = MakeChip("金融", delegate { OpenFinance(); }, Color.FromArgb(240, 190, 90));
-            Button bStaff = MakeChip("雇工", delegate { OpenStaff(); }, Color.FromArgb(150, 200, 240));
-            Button bProc = MakeChip("加工", delegate { OpenProcess(); }, Color.FromArgb(226, 168, 120));
-            Button bPed = MakeChip("系谱", delegate { OpenPedigree(); }, Color.FromArgb(200, 160, 220));
-            Button bRival = MakeChip("对手", delegate { OpenRival(); }, Color.FromArgb(230, 150, 130));
-            Button bRel = MakeChip("关系", delegate { OpenRelation(); }, Color.FromArgb(180, 200, 150));
-
-            nav.Controls.Add(bOffer, 0, 0);
-            nav.Controls.Add(bEpi, 1, 0);
-            nav.Controls.Add(bBreed, 2, 0);
-            nav.Controls.Add(bBiz, 3, 0);
-            nav.Controls.Add(bCard, 4, 0);
-            nav.Controls.Add(bFarm, 0, 1);
-            nav.Controls.Add(bWaste, 1, 1);
-            nav.Controls.Add(bFin, 2, 1);
-            nav.Controls.Add(bStaff, 3, 1);
-            nav.Controls.Add(bProc, 4, 1);
-            nav.Controls.Add(bPed, 0, 2);
-            nav.Controls.Add(bRival, 1, 2);
-            nav.Controls.Add(bRel, 2, 2);
-            nav.Controls.Add(bDay, 3, 2);
-            nav.Controls.Add(bAch, 4, 2);
-
+            // v2.7 方案B：15 个高级入口移到左侧垂直分组导航（BuildNavRail），中部只留表头与摘要，把空间让给猪表与走势图。
             host.Controls.Add(bar);
         }
 
@@ -808,6 +847,142 @@ namespace PigTycoon
             return b;
         }
 
+        // v2.7 方案B：左侧垂直分组导航（15 入口，功能与旧三行网格完全一致）
+        private void BuildNavRail(FlowLayoutPanel host)
+        {
+            navRail = new FlowLayoutPanel();
+            navRail.FlowDirection = FlowDirection.TopDown;
+            navRail.WrapContents = false;
+            navRail.AutoSize = true;
+            navRail.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            navRail.Margin = new Padding(0, 0, 0, 8);
+            navRail.BackColor = host.BackColor;
+            host.Controls.Add(navRail);
+
+            navRail.Controls.Add(MakeGroupCap("养殖"));
+            navRail.Controls.Add(MakeNavBtn("收猪", delegate { OpenOffers(); }, DashboardPalette.Primary));
+            navRail.Controls.Add(MakeNavBtn("防疫", delegate { OpenEpidemic(); }, Color.FromArgb(229, 120, 110)));
+            navRail.Controls.Add(MakeNavBtn("配种", delegate { OpenBreed(); }, Color.FromArgb(229, 140, 170)));
+            navRail.Controls.Add(MakeNavBtn("事件卡", delegate { OpenEventCard(); }, Color.FromArgb(196, 160, 240)));
+            navRail.Controls.Add(MakeGroupCap("经营"));
+            navRail.Controls.Add(MakeNavBtn("生意", delegate { OpenBusiness(); }, Color.FromArgb(214, 170, 120)));
+            navRail.Controls.Add(MakeNavBtn("选址", delegate { OpenFarm(); }, Color.FromArgb(150, 200, 160)));
+            navRail.Controls.Add(MakeNavBtn("环保", delegate { OpenManure(); }, Color.FromArgb(160, 190, 120)));
+            navRail.Controls.Add(MakeNavBtn("金融", delegate { OpenFinance(); }, Color.FromArgb(240, 190, 90)));
+            navRail.Controls.Add(MakeNavBtn("雇工", delegate { OpenStaff(); }, Color.FromArgb(150, 200, 240)));
+            navRail.Controls.Add(MakeNavBtn("加工", delegate { OpenProcess(); }, Color.FromArgb(226, 168, 120)));
+            navRail.Controls.Add(MakeGroupCap("育种"));
+            navRail.Controls.Add(MakeNavBtn("系谱", delegate { OpenPedigree(); }, Color.FromArgb(200, 160, 220)));
+            navRail.Controls.Add(MakeGroupCap("社交"));
+            navRail.Controls.Add(MakeNavBtn("对手", delegate { OpenRival(); }, Color.FromArgb(230, 150, 130)));
+            navRail.Controls.Add(MakeNavBtn("关系", delegate { OpenRelation(); }, Color.FromArgb(180, 200, 150)));
+            navRail.Controls.Add(MakeGroupCap("报表"));
+            navRail.Controls.Add(MakeNavBtn("日报", delegate { OpenDaily(); }, DashboardPalette.Secondary));
+            navRail.Controls.Add(MakeNavBtn("成就", delegate { OpenAchievements(); }, DashboardPalette.Opportunity));
+
+            navRail.Resize += new EventHandler(delegate(object s2, EventArgs e)
+            {
+                int w = navRail.ClientSize.Width - 4;
+                if (w < 120) w = 120;
+                for (int i = 0; i < navRail.Controls.Count; i++) navRail.Controls[i].Width = w;
+            });
+        }
+
+        private Label MakeGroupCap(string text)
+        {
+            Label l = new Label();
+            l.Text = text;
+            l.Font = F(8f, FontStyle.Bold);
+            l.ForeColor = DashboardPalette.Muted;
+            l.BackColor = Color.Transparent;
+            l.AutoSize = false;
+            l.Height = 20;
+            l.Width = 250;
+            l.Margin = new Padding(0, 6, 0, 2);
+            l.Padding = new Padding(4, 0, 0, 0);
+            l.TextAlign = ContentAlignment.MiddleLeft;
+            return l;
+        }
+
+        private Button MakeNavBtn(string text, EventHandler onClick, Color accent)
+        {
+            ActionButton b = new ActionButton();
+            b.Text = text;
+            b.Tag = "nav";
+            b.LeftAlignSingle = true;
+            b.Width = 250;
+            b.Height = 30;
+            b.Margin = new Padding(0, 0, 0, 2);
+            b.AccentColor = accent;
+            b.BackColor = DashboardPalette.Panel;
+            b.ForeColor = DashboardPalette.Text;
+            b.Font = F(9f, FontStyle.Bold);
+            b.TextAlign = ContentAlignment.MiddleLeft;
+            b.Padding = new Padding(12, 0, 0, 0);
+            b.Click += onClick;
+            return b;
+        }
+
+        // v2.7 方案B：顶部 KPI 大卡横条
+        private void BuildKpi(Panel host)
+        {
+            TableLayoutPanel t = new TableLayoutPanel();
+            t.Dock = DockStyle.Fill;
+            t.ColumnCount = 5;
+            t.RowCount = 1;
+            t.BackColor = host.BackColor;
+            for (int i = 0; i < 5; i++) t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20f));
+            t.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            host.Controls.Add(t);
+
+            kMoney = new KpiCard("现金 / 金币");
+            kMoney.AccentColor = DashboardPalette.Opportunity;
+            kMoney.Val.ForeColor = Color.FromArgb(248, 205, 96);
+            kMoney.Spark.LineColor = DashboardPalette.Opportunity;
+            kHerd = new KpiCard("存栏 / 上限");
+            kHerd.AccentColor = DashboardPalette.Positive;
+            kHerd.Spark.LineColor = DashboardPalette.Positive;
+            kNet = new KpiCard("今日净利");
+            kNet.AccentColor = DashboardPalette.Secondary;
+            kNet.Spark.LineColor = DashboardPalette.Secondary;
+            kPrice = new KpiCard("猪价倍率");
+            kPrice.AccentColor = DashboardPalette.Primary;
+            kPrice.Spark.LineColor = DashboardPalette.Primary;
+            kSeason = new KpiCard("季节 / 年份");
+            kSeason.AccentColor = Color.FromArgb(150, 200, 160);
+            kSeason.Spark.LineColor = Color.FromArgb(150, 200, 160);
+
+            KpiCard[] ks = new KpiCard[] { kMoney, kHerd, kNet, kPrice, kSeason };
+            for (int i = 0; i < ks.Length; i++)
+            {
+                ks[i].Dock = DockStyle.Fill;
+                t.Controls.Add(ks[i], i, 0);
+            }
+        }
+
+        // v2.7 方案B：中央下方猪价走势面积图
+        private void BuildTrend(Panel host)
+        {
+            Panel box = new Panel();
+            box.Dock = DockStyle.Bottom;
+            box.Height = 176;
+            box.Padding = new Padding(0, 6, 0, 0);
+            box.BackColor = DashboardPalette.Canvas;
+
+            trendPanel = new SparkPanel();
+            trendPanel.Dock = DockStyle.Fill;
+            trendPanel.LineColor = DashboardPalette.Primary;
+            trendPanel.Name = "trendChart";
+            box.Controls.Add(trendPanel);
+
+            Label cap = SectionCaption("猪价走势", 0, DashboardPalette.Primary);
+            cap.Dock = DockStyle.Top;
+            cap.Height = 24;
+            box.Controls.Add(cap);
+
+            host.Controls.Add(box);
+        }
+
         private void BuildLeft(Panel p)
         {
             FlowLayoutPanel flow = new FlowLayoutPanel();
@@ -818,6 +993,7 @@ namespace PigTycoon
             flow.BackColor = p.BackColor;
             p.Controls.Add(flow);
 
+            BuildNavRail(flow);
             flow.Controls.Add(SectionCaption("经营状况", 260, DashboardPalette.Positive));
 
             Panel stageBox = new Panel();
@@ -972,8 +1148,8 @@ namespace PigTycoon
             b.Text = title;
             b.Description = desc;
             b.Width = 248;
-            b.Height = 48;
-            b.Margin = new Padding(0, 0, 0, 4);
+            b.Height = 44;
+            b.Margin = new Padding(0, 0, 0, 3);
             b.AccentColor = accent;
             b.BackColor = DashboardPalette.Panel;
             b.ForeColor = DashboardPalette.Text;
@@ -1190,6 +1366,35 @@ namespace PigTycoon
             lblClock.Text = Cfg.DayTime(g.Ticks) + "   " + (paused ? "[已暂停]" : "");
             lblSeason.Text = g.SeasonClock + (g.Hvac > 0 ? "  ·  环控 Lv." + g.Hvac : "");
             lblSeason.ForeColor = g.SeasonIndex == 1 || g.SeasonIndex == 3 ? Color.FromArgb(232, 176, 96) : Color.FromArgb(150, 200, 160);
+
+            // v2.7 方案B：顶部 KPI 大卡 + 迷你走势（每游戏日采样一次）
+            double netToday = g.TodayIncome - g.TodayExpense;
+            if (kpiDay != g.DayNumber)
+            {
+                kpiDay = g.DayNumber;
+                PushH(hMoney, g.Money);
+                PushH(hHerd, g.Pigs.Count);
+                PushH(hNet, netToday);
+                PushH(hPrice, g.MarketPrice);
+            }
+            kMoney.Val.Text = Cfg.Money(g.Money);
+            kHerd.Val.Text = g.Pigs.Count + " / " + g.Capacity + " 头";
+            kNet.Val.Text = (netToday >= 0 ? "+" : "") + Cfg.Money2(netToday);
+            kNet.Val.ForeColor = netToday >= 0 ? DashboardPalette.Positive : DashboardPalette.Risk;
+            kPrice.Val.Text = "×" + g.MarketPrice.ToString("0.00");
+            kPrice.Val.ForeColor = g.MarketPrice >= 1.0 ? DashboardPalette.Positive : Color.FromArgb(232, 150, 120);
+            kSeason.Val.Text = g.SeasonClock;
+            kSeason.Val.Font = F(12f, FontStyle.Bold);
+            SetKpiSpark(kMoney, hMoney);
+            SetKpiSpark(kHerd, hHerd);
+            SetKpiSpark(kNet, hNet);
+            SetKpiSpark(kPrice, hPrice);
+            if (trendPanel != null)
+            {
+                trendPanel.Values = g.MarketHistory;
+                trendPanel.LineColor = g.MarketPrice >= 1.0 ? DashboardPalette.Primary : Color.FromArgb(232, 150, 120);
+                trendPanel.Invalidate();
+            }
             cMoney.Val.Text = Cfg.Money(g.Money);
             cFeed.Val.Text = g.Feed.ToString("N1") + " 公斤";
             cFeed.Cap.Text = "饲料库存  ·  " + g.RecipeShort;
@@ -1319,6 +1524,26 @@ namespace PigTycoon
             SyncGrid();
             lblEmpty.Visible = g.Pigs.Count == 0;
             FlushNewAchievements();
+        }
+
+        private void PushH(List<double> list, double v)
+        {
+            list.Add(v);
+            while (list.Count > 40) list.RemoveAt(0);
+        }
+
+        private void SetKpiSpark(KpiCard card, List<double> hist)
+        {
+            card.Spark.Values = hist;
+            if (hist.Count > 1)
+            {
+                double d = hist[hist.Count - 1] - hist[hist.Count - 2];
+                card.Delta.Text = d > 0.0001 ? "↑" : (d < -0.0001 ? "↓" : "→");
+                card.Delta.ForeColor = d > 0.0001 ? DashboardPalette.Positive
+                    : (d < -0.0001 ? Color.FromArgb(232, 150, 120) : DashboardPalette.Muted);
+            }
+            else card.Delta.Text = "";
+            card.Spark.Invalidate();
         }
 
         private void FlushNewAchievements()

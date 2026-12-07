@@ -307,7 +307,7 @@ namespace PigTycoon
         public const double StartFeed = 100.0;
         public const double BaseFeedPrice = 3.5;
         public const int MaxOfflineHours = 8;
-        public const string Version = "2.6";
+        public const string Version = "2.7";
 
         // ---- 四季：1 游戏年 = 160 天（与猪周期同长），每季 40 天 ----
         // 现实锚点：猪最适 18~22℃，>28℃ 热应激减食，冬季呼吸道与腹泻高发

@@ -147,19 +147,28 @@ namespace PigTycoon
             Check("状态卡均带强调色", cardAccent == cards.Count && cardAccent > 0, cardAccent + "/" + cards.Count);
 
             List<ActionButton> chips = new List<ActionButton>();
-            for (int i = 0; i < acts.Count; i++) if (acts[i].Width == 66 || acts[i].Width == 76) chips.Add(acts[i]);
-            Check("中心栏有十五个入口按钮", chips.Count == 15, chips.Count + " 个");
+            for (int i = 0; i < acts.Count; i++) if ("nav".Equals(acts[i].Tag as string)) chips.Add(acts[i]);
+            Check("左侧导航有十五个入口按钮", chips.Count == 15, chips.Count + " 个");
             string chipText = "";
             for (int i = 0; i < chips.Count; i++) chipText += chips[i].Text + " ";
             Check("入口按钮含防疫/收猪/配种/日报/成就/生意/事件卡/选址/环保/金融/雇工/加工/系谱/对手/关系", chipText.Contains("防疫") && chipText.Contains("收猪") && chipText.Contains("配种") && chipText.Contains("日报") && chipText.Contains("成就") && chipText.Contains("生意") && chipText.Contains("事件卡") && chipText.Contains("选址") && chipText.Contains("环保") && chipText.Contains("金融") && chipText.Contains("雇工") && chipText.Contains("加工") && chipText.Contains("系谱") && chipText.Contains("对手") && chipText.Contains("关系"), chipText.Trim());
 
             List<SparkPanel> sparks = All<SparkPanel>(f);
-            Check("行情卡带走势图", sparks.Count == 1, sparks.Count + " 个");
+            Check("行情卡带走势图", sparks.Count >= 1, sparks.Count + " 个");
+            SparkPanel trendChart = null;
+            for (int i = 0; i < sparks.Count; i++) if (sparks[i].Name == "trendChart") trendChart = sparks[i];
+            Check("中央猪价走势面积图存在", trendChart != null, null);
+            List<KpiCard> kpis = All<KpiCard>(f);
+            Check("顶部KPI五张大卡", kpis.Count == 5, kpis.Count + " 张");
+            int kpiSpark = 0;
+            for (int i = 0; i < kpis.Count; i++) if (kpis[i].Spark != null) kpiSpark++;
+            Check("KPI卡均带迷你走势", kpiSpark == kpis.Count && kpiSpark > 0, kpiSpark + "/" + kpis.Count);
+            Check("导航含五个分组标题", labelText.Contains("养殖") && labelText.Contains("经营") && labelText.Contains("育种") && labelText.Contains("社交") && labelText.Contains("报表"), null);
 
             int describedActions = 0;
             int lastActionBottom = 0;
             Control actionHost = null;
-            bool chipGrid = chips.Count == 15;
+            bool chipRail = chips.Count == 15;
             for (int i = 0; i < acts.Count; i++)
             {
                 if (!string.IsNullOrEmpty(acts[i].Description))
@@ -171,10 +180,10 @@ namespace PigTycoon
             }
             for (int i = 0; i < chips.Count; i++)
             {
-                TableLayoutPanel nav = chips[i].Parent as TableLayoutPanel;
-                if (nav == null || nav.RowCount != 3) chipGrid = false;
+                FlowLayoutPanel rail = chips[i].Parent as FlowLayoutPanel;
+                if (rail == null || rail.FlowDirection != FlowDirection.TopDown) chipRail = false;
             }
-            Check("高级入口独立成三行导航", chipGrid, null);
+            Check("高级入口为左侧垂直分组导航", chipRail, null);
             Check("右侧保留十一个高频操作", describedActions == 11, describedActions + " 个");
             Check("默认窗口展示全部日常操作", actionHost != null && lastActionBottom <= actionHost.ClientSize.Height,
                 actionHost == null ? "无容器" : lastActionBottom + "/" + actionHost.ClientSize.Height);
@@ -197,10 +206,12 @@ namespace PigTycoon
                 pauseButton == null || saveButton == null ? "缺按钮" : pauseButton.Right + "/" + saveButton.Left);
             Check("最小窗口下时钟与倍速不重叠", clockLabel != null && firstSpeed != null && clockLabel.Right + 8 <= firstSpeed.Left,
                 clockLabel == null || firstSpeed == null ? "缺控件" : clockLabel.Right + "/" + firstSpeed.Left);
-            bool chipsInside = true;
+            bool chipsFit = true;
+            FlowLayoutPanel rail0 = chips.Count > 0 ? chips[0].Parent as FlowLayoutPanel : null;
+            FlowLayoutPanel leftFlow = rail0 == null ? null : rail0.Parent as FlowLayoutPanel;
             for (int i = 0; i < chips.Count; i++)
-                if (chips[i].Left < 0 || chips[i].Top < 0 || chips[i].Right > chips[i].Parent.ClientSize.Width || chips[i].Bottom > chips[i].Parent.ClientSize.Height) chipsInside = false;
-            Check("最小窗口下十五个入口均完整可见", chipsInside, null);
+                if (chips[i].Left < 0 || chips[i].Right > chips[i].Parent.ClientSize.Width) chipsFit = false;
+            Check("最小窗口下导航横向不越界且外层可滚动", chipsFit && leftFlow != null && leftFlow.AutoScroll, null);
             f.Size = normalSize;
             Application.DoEvents();
 
