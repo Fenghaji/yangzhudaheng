@@ -39,6 +39,100 @@ namespace PigTycoon
         Shield, Virus, Sun, Scale, Blossom
     }
 
+    // v3.0：嵌入 exe 的卡通位图图标加载层；缺失时回退矢量自绘，保证任何环境都有图标
+    public static class IconBitmap
+    {
+        private static readonly Dictionary<string, Image> cache = new Dictionary<string, Image>();
+
+        public static Image Get(string key)
+        {
+            Image im;
+            if (cache.TryGetValue(key, out im)) return im;
+            try
+            {
+                System.Reflection.Assembly asm = System.Reflection.Assembly.GetExecutingAssembly();
+                using (System.IO.Stream s = asm.GetManifestResourceStream("PigTycoon.icons." + key + ".png"))
+                {
+                    im = s == null ? null : Image.FromStream(s);
+                }
+            }
+            catch (Exception) { im = null; }
+            cache[key] = im;
+            return im;
+        }
+
+        public static bool Draw(Graphics g, string key, Rectangle r)
+        {
+            if (key == null) return false;
+            Image im = Get(key);
+            if (im == null) return false;
+            g.DrawImage(im, r);
+            return true;
+        }
+
+        public static int ResourceCount
+        {
+            get
+            {
+                string[] names = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceNames();
+                int n = 0;
+                for (int i = 0; i < names.Length; i++) if (names[i].StartsWith("PigTycoon.icons.")) n++;
+                return n;
+            }
+        }
+
+        public static string KeyFor(IconKind k)
+        {
+            switch (k)
+            {
+                case IconKind.Money: return "money";
+                case IconKind.Pig: return "pigface";
+                case IconKind.Scale: return "scale";
+                case IconKind.Chart: return "chart";
+                case IconKind.Blossom: return "blossom";
+                case IconKind.Syringe: return "syringe";
+                case IconKind.Heart: return "heart";
+                case IconKind.Card: return "card";
+                case IconKind.Coin: return "coin";
+                case IconKind.Map: return "map";
+                case IconKind.Leaf: return "leaf";
+                case IconKind.Bank: return "bank";
+                case IconKind.Person: return "person";
+                case IconKind.Box: return "box";
+                case IconKind.Tree: return "tree";
+                case IconKind.Flag: return "flag";
+                case IconKind.Link: return "link";
+                case IconKind.List: return "list";
+                case IconKind.Trophy: return "trophy";
+                case IconKind.Feed: return "feed";
+                case IconKind.Broom: return "broom";
+                case IconKind.Cross: return "cross";
+                case IconKind.Tag: return "tag";
+                case IconKind.Tags: return "tags";
+                case IconKind.Expand: return "expand";
+                case IconKind.Gear: return "gear";
+                case IconKind.Shield: return "shield";
+                case IconKind.Virus: return "virus";
+                default: return null;
+            }
+        }
+
+        public static string PigKey(string breed)
+        {
+            switch (breed)
+            {
+                case "土猪": return "pig_tu";
+                case "白猪": return "pig_bai";
+                case "花猪": return "pig_hua";
+                case "黑猪": return "pig_hei";
+                case "藏香猪": return "pig_zang";
+                case "长白猪": return "pig_chang";
+                case "杜洛克": return "pig_du";
+                default: return null;
+            }
+        }
+    }
+
     public static class IconPainter
     {
         public static void DrawLine(Graphics g, IconKind kind, Rectangle r, Color c)
@@ -215,6 +309,7 @@ namespace PigTycoon
         public static void Draw(Graphics g, IconKind kind, Rectangle r, Color c)
         {
             if (kind == IconKind.None || r.Width < 4 || r.Height < 4) return;
+            if (IconBitmap.Draw(g, IconBitmap.KeyFor(kind), r)) return;
             bool aa = g.SmoothingMode != System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             if (aa) g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             float x = r.X, y = r.Y, w = r.Width, h = r.Height;
@@ -456,6 +551,13 @@ namespace PigTycoon
                 using (SolidBrush sb = new SolidBrush(Color.FromArgb(160, 200, 70, 60)))
                     g.FillEllipse(sb, x + w * 0.3f, y + h * 0.3f, w * 0.2f, h * 0.2f);
             if (aa) g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.Default;
+        }
+
+        // 表格头像：优先品种位图猪，mod 新品种等缺失时回退矢量侧视猪
+        public static void DrawPigAuto(Graphics g, Rectangle r, string breed, Color tint, bool sick)
+        {
+            if (IconBitmap.Draw(g, IconBitmap.PigKey(breed), r)) return;
+            DrawPigSide(g, r, tint, sick);
         }
 
         private static PointF[] StarPts(float cx, float cy, float rx, float ry)
@@ -1161,7 +1263,8 @@ namespace PigTycoon
                     e.Graphics.DrawLine(line, 0, header.Height - 1, header.Width, header.Height - 1);
                 using (SolidBrush accent = new SolidBrush(DashboardPalette.Positive))
                     e.Graphics.FillRectangle(accent, new Rectangle(0, header.Height - 3, 150, 2));
-                IconPainter.DrawPigFace(e.Graphics, new Rectangle(140, 12, 26, 24), Color.FromArgb(240, 160, 170), false);
+                if (!IconBitmap.Draw(e.Graphics, "pigface", new Rectangle(140, 12, 26, 24)))
+                    IconPainter.DrawPigFace(e.Graphics, new Rectangle(140, 12, 26, 24), Color.FromArgb(240, 160, 170), false);
                 IconPainter.Draw(e.Graphics, IconKind.Leaf, new Rectangle(170, 18, 14, 14), DashboardPalette.Positive);
             });
 
@@ -2273,7 +2376,7 @@ namespace PigTycoon
                 Color tint = p.Info.Tint;
                 int cy = e.CellBounds.Top + e.CellBounds.Height / 2;
                 int bx = e.CellBounds.Left + 6;
-                IconPainter.DrawPigSide(e.Graphics, new Rectangle(bx, cy - 9, 22, 18), tint, p.Sick);
+                IconPainter.DrawPigAuto(e.Graphics, new Rectangle(bx, cy - 9, 22, 18), p.Breed, tint, p.Sick);
                 bool sel0 = (e.State & DataGridViewElementStates.Selected) != 0;
                 Color tc0 = sel0 ? e.CellStyle.SelectionForeColor : e.CellStyle.ForeColor;
                 Rectangle tr0 = new Rectangle(e.CellBounds.X + 30, e.CellBounds.Y + 1, e.CellBounds.Width - 36, e.CellBounds.Height - 2);

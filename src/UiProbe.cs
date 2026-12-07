@@ -173,6 +173,7 @@ namespace PigTycoon
             int actIcon = 0;
             for (int i = 0; i < acts.Count; i++) if (!string.IsNullOrEmpty(acts[i].Description) && acts[i].Icon != IconKind.None) actIcon++;
             Check("日常操作均带图标", actIcon == 11, actIcon + " 个");
+            Check("卡通位图图标已嵌入exe", IconBitmap.ResourceCount >= 35, IconBitmap.ResourceCount + " 个");
 
             int describedActions = 0;
             int lastActionBottom = 0;
