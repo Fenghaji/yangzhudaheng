@@ -1823,6 +1823,77 @@ namespace PigTycoon
         }
     }
 
+    public class RelationDialog : DarkDialog
+    {
+        private Label[] lblNpc = new Label[4];
+        private Button[] gift = new Button[4];
+        private Label lblChain;
+        private System.Windows.Forms.Timer tick;
+
+        public RelationDialog(GameState g, Action after)
+            : base(g, after, "关系网 · 人情 / 剧情", 780, 720)
+        {
+            Body.Controls.Add(Line("好感 ≥40 才生效加成 · 成交 +2 · 每季送礼 ¥500 → +5 · 10 天无互动 −1", 9f, Color.FromArgb(242, 193, 78), true));
+            for (int i = 0; i < 4; i++)
+            {
+                int idx = i;
+                Panel c = Card(72);
+                lblNpc[i] = Put(c, "", 20, 8, 9.5f, Color.FromArgb(214, 226, 214), false);
+                lblNpc[i].Height = 52;
+                gift[i] = Button(c, "送礼", ContentWidth - 150, 20, 130, 32, delegate
+                {
+                    string err = G.GiftNpc(idx);
+                    if (err != null) { Warn(err); return; }
+                    RefreshInfo(); Changed();
+                }, Color.FromArgb(96, 84, 52));
+                Body.Controls.Add(c);
+            }
+            Panel chain = Card(150);
+            Put(chain, "剧情链（三幕，幕间隔 ≥6 天，走完一条解锁成就）", 20, 8, 10f, Color.FromArgb(232, 240, 228), true);
+            lblChain = Put(chain, "", 20, 32, 9f, Color.FromArgb(200, 214, 200), false);
+            lblChain.Height = 110;
+            Body.Controls.Add(chain);
+
+            FootButton("关闭", delegate { Close(); });
+            tick = new System.Windows.Forms.Timer();
+            tick.Interval = 1000;
+            tick.Tick += new EventHandler(delegate(object s, EventArgs e) { RefreshInfo(); });
+            FormClosed += new FormClosedEventHandler(delegate(object s, FormClosedEventArgs e)
+            {
+                if (tick != null) { tick.Stop(); tick.Dispose(); tick = null; }
+            });
+            RefreshInfo();
+            tick.Start();
+        }
+
+        private void RefreshInfo()
+        {
+            if (G == null) return;
+            for (int i = 0; i < 4; i++)
+            {
+                bool act = G.NpcActive(i);
+                lblNpc[i].Text = Cfg.NpcName[i] + "  ·  好感 " + G.NpcFavor[i].ToString("0") + "/100  " + (act ? "【加成生效】" : "（未达 40）") +
+                    "\r\n" + Cfg.NpcBonusDesc[i];
+                bool gifted = false;
+                // 本季是否已送礼：用送礼季快照判断
+                gifted = (G.NpcLastGiftSeason[i] == G.YearNumber * 4 + G.SeasonIndex);
+                gift[i].Text = gifted ? "本季已送礼" : "送礼 " + Cfg.Money(Cfg.NpcGiftCost);
+                gift[i].Enabled = !gifted;
+            }
+            string ct = "";
+            for (int i = 0; i < G.Chains.Count; i++)
+            {
+                ChainState cs = G.Chains[i];
+                int ni = System.Array.IndexOf(Cfg.ChainId, cs.Id);
+                string nm = ni >= 0 ? Cfg.ChainName[ni] : cs.Id;
+                string st = cs.Done ? "已走完" : "第 " + (cs.Act + 1) + "/" + Cfg.ChainActs + " 幕 · 下一幕第 " + cs.NextDay + " 天";
+                ct += (cs.Done ? "★ " : "· ") + nm + "  " + st + "\r\n";
+            }
+            ct += "已走完 " + G.ChainsDone + " 条。当前第 " + G.DayNumber + " 天。";
+            lblChain.Text = ct;
+        }
+    }
+
     public class EventCardDialog : DarkDialog
     {
         private Panel card;

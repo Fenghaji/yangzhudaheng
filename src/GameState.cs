@@ -96,6 +96,15 @@ namespace PigTycoon
         public double FeedCost, WageCost, InterestCost, FineCost, UpkeepCost;
     }
 
+    // 剧情链进度：第几幕、下一幕哪天推、是否走完
+    public class ChainState
+    {
+        public string Id;
+        public int Act;
+        public int NextDay;
+        public bool Done;
+    }
+
     public class GameState
     {
         public double Ticks;
@@ -269,6 +278,13 @@ namespace PigTycoon
         public List<string> Traits = new List<string>();
         public bool ChallengeOver;
 
+        // ---- v2.5 关系网 + 剧情链 ----
+        public double[] NpcFavor = new double[4];
+        public int[] NpcLastInteract = new int[4];
+        public int[] NpcLastGiftSeason = new int[4];
+        public List<ChainState> Chains = new List<ChainState>();
+        public int ChainsDone;
+
         public int NextId;
         public List<Pig> Pigs;
         public List<string> Logs;
@@ -373,6 +389,21 @@ namespace PigTycoon
                 rv.Rep = 20;
                 Rivals.Add(rv);
             }
+            for (int i = 0; i < 4; i++)
+            {
+                NpcFavor[i] = Cfg.NpcStartFavor;
+                NpcLastInteract[i] = 1;
+                NpcLastGiftSeason[i] = -1;
+            }
+            for (int i = 0; i < Cfg.ChainId.Length; i++)
+            {
+                ChainState cs = new ChainState();
+                cs.Id = Cfg.ChainId[i];
+                cs.Act = 0;
+                cs.NextDay = Cfg.ChainStartDay[i];
+                cs.Done = false;
+                Chains.Add(cs);
+            }
             FarmVisited.Add("plain");
             AchDone = new List<string>();
             AchNew = new List<string>();
@@ -457,7 +488,7 @@ namespace PigTycoon
         public bool StageMaxed { get { return Stage >= Cfg.StageName.Length - 1; } }
         public bool PenCapped { get { return PenLevel >= StageMaxPen; } }
         public double StageSellMul { get { return Cfg.StageSellMul[Stage]; } }
-        public double StageRepMul { get { return Cfg.StageRepMul[Stage] * (ManagerSkill > 0 ? Cfg.ManagerRepMul : 1.0) * ChalRepMul; } }
+        public double StageRepMul { get { return Cfg.StageRepMul[Stage] * (ManagerSkill > 0 ? Cfg.ManagerRepMul : 1.0) * ChalRepMul * NpcRepMul; } }
         public double StageUpkeepMul { get { return Cfg.StageUpkeepMul[Stage]; } }
 
         public bool StageReady
@@ -693,7 +724,7 @@ namespace PigTycoon
         {
             get
             {
-                double meat = Cfg.PricePerKgBase * (1.0 + Reputation * 0.005) * MarketPrice * StageSellMul * 1.35 * RivalPriceMul;
+                double meat = Cfg.PricePerKgBase * (1.0 + Reputation * 0.005) * MarketPrice * StageSellMul * 1.35 * RivalPriceMul * NpcColdMul;
                 return meat * (1.0 + 0.3 * SlaughterLv / Cfg.ColdPrice.Length) * Cfg.MeatKg;
             }
         }
@@ -793,6 +824,7 @@ namespace PigTycoon
             }
             Reputation -= 0.3 * list.Count;
             if (Reputation < 0) Reputation = 0;
+            NpcGain(1, Cfg.NpcDealGain);
             AddLog("【屠宰】宰了 " + list.Count + " 头，入库白条 " + meat.ToString("0") + " 公斤，等肉价出货");
             CheckAchievements();
             return null;
@@ -830,7 +862,7 @@ namespace PigTycoon
         public double OfferRate(Offer o)
         {
             double mul = o.Contract ? 1.0 : (o.Mul * OfferDrift);
-            return Cfg.PricePerKgBase * (1.0 + Reputation * 0.005) * MarketPrice * mul * (1.0 + Cfg.ManagerOfferPerSkill * ManagerSkill) * RivalPriceMul;
+            return Cfg.PricePerKgBase * (1.0 + Reputation * 0.005) * MarketPrice * mul * (1.0 + Cfg.ManagerOfferPerSkill * ManagerSkill) * RivalPriceMul * NpcOfferMul;
         }
 
         private void RefreshEligible()
@@ -984,6 +1016,7 @@ namespace PigTycoon
                 Pigs.Remove(pool[i]);
             }
             Reputation += o.RepPerPig * pool.Count;
+            NpcGain(0, Cfg.NpcDealGain);
             AddLog("【收猪】" + o.BuyerName + " 拉走 " + pool.Count + " 头" + o.KindName + "，收入 " + Cfg.Money(total));
             Offers.Remove(o);
             OfferDrift = 1.0;
@@ -1811,19 +1844,24 @@ namespace PigTycoon
 
             int healCap = VetCount * Cfg.VetHealPerDay;
             int healed = 0;
+            double healCost = Cfg.VetAutoHealCost * NpcHealMul;
             for (int i = 0; i < Pigs.Count && healCap > 0; i++)
             {
                 Pig p = Pigs[i];
                 if (!p.Sick) continue;
-                if (Money < Cfg.VetAutoHealCost) break;
-                Pay(Cfg.VetAutoHealCost);
+                if (Money < healCost) break;
+                Pay(healCost);
                 p.Sick = false;
                 p.Health += 35;
                 if (p.Health > 100) p.Health = 100;
                 healCap--;
                 healed++;
             }
-            if (healed > 0) AddLog("【雇工】兽医巡栏治好 " + healed + " 头病猪（药费 " + Cfg.Money(healed * Cfg.VetAutoHealCost) + "）");
+            if (healed > 0)
+            {
+                NpcGain(2, Cfg.NpcDealGain);
+                AddLog("【雇工】兽医巡栏治好 " + healed + " 头病猪（药费 " + Cfg.Money(healed * healCost) + "）");
+            }
         }
 
         // ================= v2.2 深加工与循环收入 =================
@@ -2156,6 +2194,90 @@ namespace PigTycoon
             AddLog("【挑战】肉鸽开局：" + ts);
         }
 
+        // ================= v2.5 关系网 + 剧情链 =================
+        public bool NpcActive(int i) { return i >= 0 && i < 4 && NpcFavor[i] >= Cfg.NpcThreshold; }
+        public double NpcOfferMul { get { return NpcActive(0) ? Cfg.NpcZhouOffer : 1.0; } }
+        public double NpcColdMul { get { return NpcActive(1) ? Cfg.NpcChenCold : 1.0; } }
+        public double NpcSickMul { get { return NpcActive(2) ? Cfg.NpcLiuSick : 1.0; } }
+        public double NpcHealMul { get { return NpcActive(2) ? Cfg.NpcLiuHeal : 1.0; } }
+        public double NpcRepMul { get { return NpcActive(3) ? Cfg.NpcSecRep : 1.0; } }
+        public double NpcFineMul { get { return NpcActive(3) ? Cfg.NpcSecFine : 1.0; } }
+
+        public void NpcGain(int i, double amt)
+        {
+            if (i < 0 || i >= 4) return;
+            NpcFavor[i] += amt;
+            if (NpcFavor[i] < 0) NpcFavor[i] = 0;
+            if (NpcFavor[i] > 100) NpcFavor[i] = 100;
+            NpcLastInteract[i] = DayNumber;
+        }
+
+        private int AbsSeason { get { return YearNumber * 4 + SeasonIndex; } }
+
+        public string GiftNpc(int i)
+        {
+            if (i < 0 || i >= 4) return "没有这个人";
+            if (NpcLastGiftSeason[i] == AbsSeason) return "这一季已经送过礼了，下季再来";
+            if (Money < Cfg.NpcGiftCost) return "送礼要 " + Cfg.Money(Cfg.NpcGiftCost) + "，钱不够";
+            Pay(Cfg.NpcGiftCost);
+            NpcLastGiftSeason[i] = AbsSeason;
+            NpcGain(i, Cfg.NpcGiftGain);
+            AddLog("【关系】给" + Cfg.NpcName[i] + "送了份礼（" + Cfg.Money(Cfg.NpcGiftCost) + "），好感 +" + Cfg.NpcGiftGain.ToString("0"));
+            return null;
+        }
+
+        private void WalkNpc()
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                if (DayNumber - NpcLastInteract[i] >= Cfg.NpcDecayDays)
+                {
+                    NpcFavor[i] -= Cfg.NpcDecay;
+                    if (NpcFavor[i] < 0) NpcFavor[i] = 0;
+                    NpcLastInteract[i] = DayNumber;
+                }
+            }
+        }
+
+        private void WalkChains()
+        {
+            if (PendingCard != null || DiseaseDaysLeft > 0 || EventDaysLeft > 0) return;
+            for (int i = 0; i < Chains.Count; i++)
+            {
+                ChainState cs = Chains[i];
+                if (cs.Done || cs.Act >= Cfg.ChainActs || cs.NextDay > DayNumber) continue;
+                EventCard c = Cfg.GetChainCard(cs.Id, cs.Act);
+                if (c == null) continue;
+                PendingCard = c;
+                AddLog("【剧情】" + c.Title + "，得做个决定了");
+                return;
+            }
+        }
+
+        // 链卡结算后推进幕次；A/B/C 分别对应老周/陈老板/刘站长
+        private void AdvanceChain(EventCard card)
+        {
+            string cid = Cfg.ChainIdFromCard(card.Id);
+            for (int i = 0; i < Chains.Count; i++)
+            {
+                if (Chains[i].Id != cid) continue;
+                ChainState cs = Chains[i];
+                int npc = cid == "A" ? 0 : (cid == "B" ? 1 : 2);
+                NpcGain(npc, 3);
+                cs.Act++;
+                cs.NextDay = DayNumber + Cfg.ChainGap;
+                if (cs.Act >= Cfg.ChainActs)
+                {
+                    cs.Done = true;
+                    ChainsDone++;
+                    Reputation += 2;
+                    Unlock("story1");
+                    AddLog("【剧情】「" + Cfg.ChainName[System.Array.IndexOf(Cfg.ChainId, cid)] + "」告一段落，声誉 +2");
+                }
+                return;
+            }
+        }
+
         public void Advance(double minutes, bool offline)
         {
             double left = minutes;
@@ -2290,7 +2412,7 @@ namespace PigTycoon
                     pDay -= Clinic * 0.004;
                     if (p.VaxDaysLeft > 0) pDay *= 0.35;
                     // 性格与体质基因：结实的扛病，急躁的爱闹毛病
-                    pDay *= p.TraitSick * (2.0 - p.BodyGene) * SeasonSickMul * StaffSickMul * p.HybridSickMul * ChalSickMul;
+                    pDay *= p.TraitSick * (2.0 - p.BodyGene) * SeasonSickMul * StaffSickMul * p.HybridSickMul * ChalSickMul * NpcSickMul;
                     if (pDay < 0.002) pDay = 0.002;
                     // 概率按天给，步长只有几分钟，这里按 dt 折算成这一步的概率
                     double pStep = pDay * (dt / Cfg.MinutesPerDay);
@@ -2738,6 +2860,8 @@ namespace PigTycoon
             // 年结：跨过 160 天就出年报、办猪王大赛
             if (YearNumber != LastYear) CloseYear();
             CheckChallengeOver();
+            WalkNpc();
+            WalkChains();
 
             // 换季日志：一年 160 天，四季各 40 天
             if (SeasonIndex != LastSeason)
@@ -2886,6 +3010,7 @@ namespace PigTycoon
 
             AddLog("【事件】" + card.Title + "：" + c.Label);
             if (!string.IsNullOrEmpty(c.Result)) AddLog("　　" + c.Result);
+            if (Cfg.IsChainCard(card.Id)) AdvanceChain(card);
             CheckAchievements();
         }
 
@@ -3186,6 +3311,7 @@ namespace PigTycoon
             {
                 CleanInspections++;
                 Manure *= 0.8;
+                NpcGain(3, Cfg.NpcDealGain);
                 AddLog("【环保】抽检通过，排污口干净，记录在册");
                 CheckAchievements();
                 return;
@@ -3199,12 +3325,14 @@ namespace PigTycoon
             if (Rnd.NextDouble() >= risk)
             {
                 CleanInspections++;
+                NpcGain(3, Cfg.NpcDealGain);
                 AddLog("【环保】抽检勉强过关，可粪污已经处理不过来了，再接一次就不一定了");
                 return;
             }
 
             double fine = Cfg.ManureFine + Pigs.Count * Cfg.ManureFinePerPig;
             fine = Math.Round(fine * (1.0 + over) / 100.0) * 100.0;
+            fine *= NpcFineMul;
             if (fine > Money) fine = Money;
             Pay(fine);
             YearFineCost += fine;
@@ -3429,6 +3557,7 @@ namespace PigTycoon
                 double value = 0;
                 for (int i = 0; i < Pigs.Count; i++) value += SellValue(Pigs[i]);
                 double fine = Math.Max(1500.0, value * Cfg.CoverupFineMin);
+                fine *= NpcFineMul;
                 if (fine > Money) fine = Money;
                 Pay(fine);
                 YearFineCost += fine;

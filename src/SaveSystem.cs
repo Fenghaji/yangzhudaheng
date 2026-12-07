@@ -202,6 +202,11 @@ namespace PigTycoon
                     g.YearInterestCost.ToString("0.##", CultureInfo.InvariantCulture) + "|" +
                     g.YearFineCost.ToString("0.##", CultureInfo.InvariantCulture) + "|" +
                     g.YearUpkeepCost.ToString("0.##", CultureInfo.InvariantCulture));
+                // v2.5 关系网 + 剧情链
+                sb.AppendLine("好感=" + JoinD(g.NpcFavor));
+                sb.AppendLine("互动天=" + JoinI(g.NpcLastInteract));
+                sb.AppendLine("送礼季=" + JoinI(g.NpcLastGiftSeason));
+                sb.AppendLine("剧情完成数=" + g.ChainsDone.ToString());
                 sb.AppendLine("[系谱]");
                 sb.AppendLine("# 编号|名字|品种|公母|长势基因|体质基因|肉质基因|父|母|杂交");
                 for (int i = 0; i < g.StudOrder.Count; i++)
@@ -284,6 +289,17 @@ namespace PigTycoon
                     }
                 }
                 sb.AppendLine("[年报结束]");
+                sb.AppendLine("[剧情]");
+                sb.AppendLine("# 链|幕|下一幕天|完成");
+                if (g.Chains != null)
+                {
+                    for (int i = 0; i < g.Chains.Count; i++)
+                    {
+                        ChainState c = g.Chains[i];
+                        sb.AppendLine(c.Id + "|" + c.Act.ToString() + "|" + c.NextDay.ToString() + "|" + (c.Done ? "1" : "0"));
+                    }
+                }
+                sb.AppendLine("[剧情结束]");
                 sb.AppendLine("[报价]");
                 sb.AppendLine("# 类型|买家|收什么|位掩码|倍率|剩余天|总天数|最少头数|保底价");
                 if (g.Offers != null)
@@ -353,6 +369,44 @@ namespace PigTycoon
                 error = ex.Message;
                 return false;
             }
+        }
+
+        private static string JoinD(double[] a)
+        {
+            StringBuilder s = new StringBuilder();
+            for (int i = 0; i < a.Length; i++)
+            {
+                if (i > 0) s.Append('|');
+                s.Append(a[i].ToString("0.##", CultureInfo.InvariantCulture));
+            }
+            return s.ToString();
+        }
+
+        private static string JoinI(int[] a)
+        {
+            StringBuilder s = new StringBuilder();
+            for (int i = 0; i < a.Length; i++)
+            {
+                if (i > 0) s.Append('|');
+                s.Append(a[i].ToString());
+            }
+            return s.ToString();
+        }
+
+        private static void ParseD(string raw, double[] target, double def)
+        {
+            for (int i = 0; i < target.Length; i++) target[i] = def;
+            if (string.IsNullOrEmpty(raw)) return;
+            string[] p = raw.Split('|');
+            for (int i = 0; i < target.Length && i < p.Length; i++) target[i] = Num2(p[i], def);
+        }
+
+        private static void ParseI(string raw, int[] target, int def)
+        {
+            for (int i = 0; i < target.Length; i++) target[i] = def;
+            if (string.IsNullOrEmpty(raw)) return;
+            string[] p = raw.Split('|');
+            for (int i = 0; i < target.Length && i < p.Length; i++) target[i] = Int2(p[i], def);
         }
 
         public static double Num(Dictionary<string, string> d, string key, double def)
@@ -431,6 +485,7 @@ namespace PigTycoon
                 List<string> studLines = new List<string>();
                 List<string> rivalLines = new List<string>();
                 List<string> yearLines = new List<string>();
+                List<string> chainLines = new List<string>();
                 int section = 0;
 
                 for (int i = 0; i < lines.Length; i++)
@@ -461,6 +516,8 @@ namespace PigTycoon
                     if (t == "[对手结束]") { section = 0; continue; }
                     if (t == "[年报]") { section = 12; continue; }
                     if (t == "[年报结束]") { section = 0; continue; }
+                    if (t == "[剧情]") { section = 13; continue; }
+                    if (t == "[剧情结束]") { section = 0; continue; }
                     if (t == "[日志]") { section = 2; continue; }
                     if (t == "[日志结束]") { section = 0; continue; }
                     if (t.StartsWith("#")) continue;
@@ -477,6 +534,7 @@ namespace PigTycoon
                     if (section == 10) { studLines.Add(t); continue; }
                     if (section == 11) { rivalLines.Add(t); continue; }
                     if (section == 12) { yearLines.Add(t); continue; }
+                    if (section == 13) { chainLines.Add(t); continue; }
                     int eq = t.IndexOf('=');
                     if (eq > 0)
                     {
@@ -893,6 +951,28 @@ namespace PigTycoon
                     if (a.Rank < 0 || a.Rank > 3) a.Rank = 3;
                     g.YearReports.Add(a);
                     if (g.YearReports.Count > 20) g.YearReports.RemoveAt(0);
+                }
+                // v2.5 关系网 + 剧情链：旧档没有就按默认好感/链进度补
+                ParseD(Str(d, "好感", ""), g.NpcFavor, Cfg.NpcStartFavor);
+                ParseI(Str(d, "互动天", ""), g.NpcLastInteract, 1);
+                ParseI(Str(d, "送礼季", ""), g.NpcLastGiftSeason, -1);
+                g.ChainsDone = Int(d, "剧情完成数", 0);
+                if (chainLines.Count > 0)
+                {
+                    for (int i = 0; i < chainLines.Count; i++)
+                    {
+                        string[] cp = chainLines[i].Split('|');
+                        if (cp.Length < 4) continue;
+                        for (int j = 0; j < g.Chains.Count; j++)
+                        {
+                            if (g.Chains[j].Id != cp[0]) continue;
+                            g.Chains[j].Act = Int2(cp[1], 0);
+                            g.Chains[j].NextDay = Int2(cp[2], 1);
+                            g.Chains[j].Done = cp[3] == "1";
+                            if (g.Chains[j].Act < 0) g.Chains[j].Act = 0;
+                            if (g.Chains[j].Act > Cfg.ChainActs) g.Chains[j].Act = Cfg.ChainActs;
+                        }
+                    }
                 }
             string ptype;
             if (d.TryGetValue("采购类型", out ptype) && ptype != null && ptype.Length > 0 && Cfg.GetPurchaseType(ptype) != null)

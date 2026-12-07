@@ -147,10 +147,10 @@ namespace PigTycoon
 
             List<ActionButton> chips = new List<ActionButton>();
             for (int i = 0; i < acts.Count; i++) if (acts[i].Width == 66 || acts[i].Width == 76) chips.Add(acts[i]);
-            Check("中心栏有十四个入口按钮", chips.Count == 14, chips.Count + " 个");
+            Check("中心栏有十五个入口按钮", chips.Count == 15, chips.Count + " 个");
             string chipText = "";
             for (int i = 0; i < chips.Count; i++) chipText += chips[i].Text + " ";
-            Check("入口按钮含防疫/收猪/配种/日报/成就/生意/事件卡/选址/环保/金融/雇工/加工/系谱/对手", chipText.Contains("防疫") && chipText.Contains("收猪") && chipText.Contains("配种") && chipText.Contains("日报") && chipText.Contains("成就") && chipText.Contains("生意") && chipText.Contains("事件卡") && chipText.Contains("选址") && chipText.Contains("环保") && chipText.Contains("金融") && chipText.Contains("雇工") && chipText.Contains("加工") && chipText.Contains("系谱") && chipText.Contains("对手"), chipText.Trim());
+            Check("入口按钮含防疫/收猪/配种/日报/成就/生意/事件卡/选址/环保/金融/雇工/加工/系谱/对手/关系", chipText.Contains("防疫") && chipText.Contains("收猪") && chipText.Contains("配种") && chipText.Contains("日报") && chipText.Contains("成就") && chipText.Contains("生意") && chipText.Contains("事件卡") && chipText.Contains("选址") && chipText.Contains("环保") && chipText.Contains("金融") && chipText.Contains("雇工") && chipText.Contains("加工") && chipText.Contains("系谱") && chipText.Contains("对手") && chipText.Contains("关系"), chipText.Trim());
 
             List<SparkPanel> sparks = All<SparkPanel>(f);
             Check("行情卡带走势图", sparks.Count == 1, sparks.Count + " 个");
@@ -158,7 +158,7 @@ namespace PigTycoon
             int describedActions = 0;
             int lastActionBottom = 0;
             Control actionHost = null;
-            bool chipGrid = chips.Count == 14;
+            bool chipGrid = chips.Count == 15;
             for (int i = 0; i < acts.Count; i++)
             {
                 if (!string.IsNullOrEmpty(acts[i].Description))
@@ -199,7 +199,7 @@ namespace PigTycoon
             bool chipsInside = true;
             for (int i = 0; i < chips.Count; i++)
                 if (chips[i].Left < 0 || chips[i].Top < 0 || chips[i].Right > chips[i].Parent.ClientSize.Width || chips[i].Bottom > chips[i].Parent.ClientSize.Height) chipsInside = false;
-            Check("最小窗口下十四个入口均完整可见", chipsInside, null);
+            Check("最小窗口下十五个入口均完整可见", chipsInside, null);
             f.Size = normalSize;
             Application.DoEvents();
 
@@ -535,6 +535,18 @@ namespace PigTycoon
                 string rvshot = Shot(rvd, "rival.png");
                 Check("对手对话框可渲染", new System.IO.FileInfo(rvshot).Length > 8000, rvshot);
                 rvd.Close();
+
+                // ---- 关系网 · 剧情 ----
+                RelationDialog rld = new RelationDialog(fg, null);
+                rld.CreateControl(); rld.Show(); Application.DoEvents();
+                Check("关系对话框打开", rld.IsHandleCreated, null);
+                List<Label> rll = All<Label>(rld);
+                string rlText = "";
+                for (int i = 0; i < rll.Count; i++) rlText += rll[i].Text + "|";
+                Check("关系对话框含四人与剧情链", rlText.Contains("猪贩子老周") && rlText.Contains("村支书") && rlText.Contains("剧情链"), null);
+                string rlshot = Shot(rld, "relation.png");
+                Check("关系对话框可渲染", new System.IO.FileInfo(rlshot).Length > 8000, rlshot);
+                rld.Close();
 
                 // ---- 防疫中心 ----
                 g.Money = 200000;

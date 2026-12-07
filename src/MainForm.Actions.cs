@@ -423,6 +423,16 @@ namespace PigTycoon
             FlushLog();
         }
 
+        private void OpenRelation()
+        {
+            using (RelationDialog d = new RelationDialog(g, After()))
+            {
+                d.ShowDialog(this);
+            }
+            RefreshAll();
+            FlushLog();
+        }
+
         // 肉鸽挑战：重开一局并随机 3 特质，破产即终局
         private void StartChallengeGame()
         {

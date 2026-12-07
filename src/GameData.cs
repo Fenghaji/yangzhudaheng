@@ -304,7 +304,7 @@ namespace PigTycoon
         public const double StartFeed = 100.0;
         public const double BaseFeedPrice = 3.5;
         public const int MaxOfflineHours = 8;
-        public const string Version = "2.4";
+        public const string Version = "2.5";
 
         // ---- 四季：1 游戏年 = 160 天（与猪周期同长），每季 40 天 ----
         // 现实锚点：猪最适 18~22℃，>28℃ 热应激减食，冬季呼吸道与腹泻高发
@@ -699,6 +699,95 @@ public static PurchaseType GetPurchaseType(string id)
             return null;
         }
 
+        // ---- v2.5 剧情链卡：不进随机池，由链状态按幕推送 ----
+        public static readonly EventCard[] ChainCards = new EventCard[]
+        {
+            new EventCard("chainA_1", "老周想赊一批猪", "猪贩子老周搓着手：「兄弟，这批猪先拉走，节后再结账，我老周还能跑了不成？」",
+                0, 0, 0, new EventChoice[]
+                {
+                    C("赊给他，信他一回", "押的是交情", 0, 2, "老周拍着胸脯把猪拉走了，临走塞给你两包好烟"),
+                    C("只现结，概不赊欠", "钱货两清最稳", 0.6, 1, "老周有点讪讪，还是掏钱现结了一小批"),
+                    C("不赊，免开尊口", "得罪了人", 0, -1, "老周脸沉下来，蹬着三轮走了")
+                }),
+            new EventCard("chainA_2", "老周周转不开", "节后老周来了，声音低了八度：「货款压在外头了，能不能再宽限些日子？」",
+                0, 0, 0, new EventChoice[]
+                {
+                    C("宽限半月，谁都有难处", "雪中送炭", 0, 3, "老周眼圈有点红，说这情他记下了"),
+                    C("先结一半，剩下再说", "各退一步", 0.4, 0, "老周凑了一半给你，剩下的打了欠条"),
+                    C("翻脸，再不合作", "钱要紧", 0.2, -3, "老周咬着牙结了账，从此绕着你的场走")
+                }),
+            new EventCard("chainA_3", "老周带着大单回来", "老周缓过来了，这回带着城里超市的长期订单：「上回的事，谢了。这单咱一起干？」",
+                0, 0, 0, new EventChoice[]
+                {
+                    Buff("接长期单，绑在一起", "肉价顶一阵", 0, 4, 1.08, 1.0, 10, "超市的单子稳，老周给的价也硬，连着十来天都好卖"),
+                    C("只结清旧账，不深绑", "落袋为安", 0.8, 2, "旧账一笔勾销，老周说你这人稳"),
+                    C("趁机抬价敲一笔", "赚眼前", 1.2, -2, "钱是多赚了，老周嘴上不说，心里记了一笔")
+                }),
+            new EventCard("chainB_1", "陈老板订年猪", "屠宰场陈老板来订年猪：「体重得达标，膘情要匀，腊月里我统一拉。」",
+                0, 0, 0, new EventChoice[]
+                {
+                    C("接单，按要求养", "稳当生意", 0, 2, "陈老板验了验圈，点头记下了你的号"),
+                    C("接，但标准放宽些", "先应下来", 0.5, 0, "陈老板犹豫了一下，还是签了"),
+                    C("不接，嫌约束多", "省事", 0, -1, "陈老板收起本子，去了隔壁场")
+                }),
+            new EventCard("chainB_2", "屠宰场抽检严", "陈老板来提醒：「上头抽检严，你那排污和药残得整一整，别到时候砸了招牌。」",
+                0, 0, 0, new EventChoice[]
+                {
+                    C("花钱整改，达标要紧", "招牌值钱", -800, 3, "整改花了钱，陈老板验过说这回放心了"),
+                    C("口头答应，回头再说", "敷衍一下", 0, 0, "陈老板将信将疑地走了"),
+                    C("嫌麻烦，不改", "赌查不到", 0, -2, "陈老板皱眉，说你这态度他难做")
+                }),
+            new EventCard("chainB_3", "年猪兑现订单", "腊月到了，陈老板的车队停在门口：「按合同拉猪，价钱好说。」",
+                0, 0, 0, new EventChoice[]
+                {
+                    Buff("足额交付，长期合作", "白条价顶一阵", 0, 4, 1.10, 1.0, 8, "年猪足额交了，陈老板把白条价给你顶了八天"),
+                    C("部分交付，留些压栏", "不全押", 0.6, 1, "交了一半，陈老板说下回补齐"),
+                    C("转卖别家，价更高", "失信于人", 1.0, -3, "别家价是高，陈老板的脸黑了，订单黄了")
+                }),
+            new EventCard("chainC_1", "刘站长的预警", "兽医站刘站长神色凝重：「邻县闹疫病了，建议你这边提前消毒打苗，别大意。」",
+                0, 0, 0, new EventChoice[]
+                {
+                    C("全场消毒打苗", "防患未然", -1000, 3, "全场消了一遍，苗也补上了，刘站长说你这意识到位"),
+                    C("只重点防几栏", "省着点", -400, 1, "重点栏防了，刘站长叮嘱剩下的也别松"),
+                    C("不当回事", "赌运气", 0, -2, "刘站长摇头走了，说别等出事再找他")
+                }),
+            new EventCard("chainC_2", "疫病逼近", "疫病眼看逼近，刘站长要驻场排查：「让我进去看看，早发现早处置。」",
+                0, 0, 0, new EventChoice[]
+                {
+                    C("配合封场排查", "信专业", 0, 3, "刘站长查得细，排了几处隐患，心里踏实"),
+                    C("自家先处理着", "半信半疑", 0, 0, "你自己消了毒，刘站长说有问题随时喊他"),
+                    C("瞒着不让进", "怕传出去", 0, -4, "刘站长吃了闭门羹，说你这要出大事")
+                }),
+            new EventCard("chainC_3", "擦肩而过", "疫病总算擦肩而过，刘站长来回访：「这回算运气，往后得有个长效机制。」",
+                0, 0, 0, new EventChoice[]
+                {
+                    C("建长效防疫机制", "一劳永逸", -1500, 5, "机制建起来，刘站长说你这场往后稳了"),
+                    C("请顿饭致谢", "面上周到", -300, 2, "一顿饭谢了刘站长，关系更近了"),
+                    C("觉得没必要", "好了伤疤忘了疼", 0, -1, "刘站长叹口气，说随你吧")
+                }),
+        };
+
+        public static EventCard GetChainCard(string chainId, int act)
+        {
+            string id = "chain" + chainId + "_" + (act + 1).ToString();
+            for (int i = 0; i < ChainCards.Length; i++) if (ChainCards[i].Id == id) return ChainCards[i];
+            return null;
+        }
+
+        public static bool IsChainCard(string id)
+        {
+            return id != null && id.StartsWith("chain");
+        }
+
+        public static string ChainIdFromCard(string id)
+        {
+            // "chainA_1" -> "A"
+            if (id == null || id.Length < 7) return "";
+            int us = id.IndexOf('_');
+            if (us < 6) return "";
+            return id.Substring(5, us - 5);
+        }
+
         public static readonly int[] PenCapacity = new int[] { 6, 10, 16, 24, 34, 46 };
         public static readonly int[] PenPrice = new int[] { 3000, 8000, 20000, 50000, 120000 };
         public static readonly int[] FeederPrice = new int[] { 5000, 15000, 40000, 100000, 250000 };
@@ -850,6 +939,32 @@ public static PurchaseType GetPurchaseType(string id)
         public const double ChalLoanRateMul = 2.0;
         public const int ChalCheckEvery = 15;
 
+        // ---- v2.5 关系网：4 个关键人，好感 0~100，≥40 才生效各自加成 ----
+        public static readonly string[] NpcName = new string[] { "猪贩子老周", "屠宰场陈老板", "兽医站刘站长", "村支书" };
+        public static readonly string[] NpcBonusDesc = new string[]
+        {
+            "收猪报价 ×1.05", "屠宰白条价 ×1.05", "发病 ×0.92 · 治病药费 ×0.90", "声誉获取 ×1.10 · 环保罚款 ×0.90"
+        };
+        public const double NpcStartFavor = 20.0;
+        public const double NpcThreshold = 40.0;
+        public const double NpcDealGain = 2.0;       // 成交一次 +2
+        public const double NpcGiftCost = 500.0;     // 每季送礼一次
+        public const double NpcGiftGain = 5.0;
+        public const int NpcDecayDays = 10;          // 10 天无互动 -1
+        public const double NpcDecay = 1.0;
+        public const double NpcZhouOffer = 1.05;
+        public const double NpcChenCold = 1.05;
+        public const double NpcLiuSick = 0.92;
+        public const double NpcLiuHeal = 0.90;
+        public const double NpcSecRep = 1.10;
+        public const double NpcSecFine = 0.90;
+        // 剧情链：3 条 × 3 幕，幕间隔 ≥6 天
+        public const int ChainGap = 6;
+        public const int ChainActs = 3;
+        public static readonly string[] ChainId = new string[] { "A", "B", "C" };
+        public static readonly string[] ChainName = new string[] { "老周的赊账风波", "陈老板的年猪订单", "刘站长的疫情预警" };
+        public static readonly int[] ChainStartDay = new int[] { 8, 14, 20 };
+
         public static readonly AchInfo[] Achievements = new AchInfo[]
         {
             new AchInfo("first_pig", "第一头猪", "买下第一头仔猪"),
@@ -881,6 +996,7 @@ public static PurchaseType GetPurchaseType(string id)
             new AchInfo("semen1", "第一份精液订单", "完成一次采精出售"),
             new AchInfo("contest1", "猪王", "在猪王大赛夺冠"),
             new AchInfo("challenge1", "绝地翻盘", "挑战开局存活满一个游戏年"),
+            new AchInfo("story1", "有故事的人", "完整走完一条剧情链"),
         };
 
         // ---- 生长三段：保育期最快，育肥后期料肉比变差、增重放缓 ----

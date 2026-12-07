@@ -80,6 +80,9 @@ namespace PigTycoon
             TestAnnual();
             TestChallenge();
             TestRivalSave();
+            TestRelations();
+            TestChains();
+            TestRelationSave();
 
             sb.AppendLine();
             sb.AppendLine("==================================");
@@ -1817,7 +1820,7 @@ namespace PigTycoon
         {
             Section("成就");
             GameState g = new GameState();
-            Check("成就数量为 29", Cfg.Achievements.Length == 29, Cfg.Achievements.Length.ToString());
+            Check("成就数量为 30", Cfg.Achievements.Length == 30, Cfg.Achievements.Length.ToString());
             Check("开局没有成就", g.AchCount == 0, g.AchCount.ToString());
             Check("成就 id 唯一", UniqueAchIds(), null);
 
@@ -2668,6 +2671,90 @@ namespace PigTycoon
             System.IO.File.WriteAllText(old, "=== 养猪大亨 存档 v1.9 ===\r\n金币=6000\r\n[猪栏]\r\n[猪栏结束]\r\n=== 存档结束 ===\r\n");
             GameState o = SaveSystem.Load(old, out off, out err);
             Check("旧档默认三家对手", o != null && o.Rivals.Count == 3 && !o.ChallengeMode && o.YearReports.Count == 0, err);
+        }
+
+        static void TestRelations()
+        {
+            Section("关系网");
+            GameState g = CalmGame();
+            Check("初始好感 20", Math.Abs(g.NpcFavor[0] - 20) < 0.01 && Math.Abs(g.NpcFavor[3] - 20) < 0.01, null);
+            Check("未达阈值无加成", !g.NpcActive(0) && Math.Abs(g.NpcOfferMul - 1.0) < 0.0001, null);
+            g.NpcGain(0, 25);
+            Check("成交好感累加到 45", Math.Abs(g.NpcFavor[0] - 45) < 0.01, g.NpcFavor[0].ToString("0"));
+            Check("达阈值报价 ×1.05", g.NpcActive(0) && Math.Abs(g.NpcOfferMul - 1.05) < 0.0001, g.NpcOfferMul.ToString("0.00"));
+            g.NpcGain(0, 100);
+            Check("好感封顶 100", Math.Abs(g.NpcFavor[0] - 100) < 0.01, null);
+            g.NpcGain(1, -100);
+            Check("好感下限 0", Math.Abs(g.NpcFavor[1] - 0) < 0.01, null);
+            // 送礼：每季一次
+            g.Money = 2000;
+            Check("送礼成功", g.GiftNpc(2) == null, null);
+            Check("送礼扣 500", Math.Abs(g.Money - 1500) < 0.01, g.Money.ToString("0"));
+            Check("送礼好感 +5", Math.Abs(g.NpcFavor[2] - 25) < 0.01, g.NpcFavor[2].ToString("0"));
+            Check("本季再送被拒", g.GiftNpc(2) != null, null);
+            // 各人加成口径
+            g.NpcFavor[2] = 45; g.NpcFavor[3] = 45;
+            Check("刘站长发病 ×0.92", Math.Abs(g.NpcSickMul - 0.92) < 0.0001, null);
+            Check("刘站长药费 ×0.90", Math.Abs(g.NpcHealMul - 0.90) < 0.0001, null);
+            Check("陈老板白条 ×1.05", g.NpcActive(1) == false, null); // 陈老板好感被清零，未生效
+            g.NpcFavor[1] = 45;
+            Check("陈老板白条生效 ×1.05", Math.Abs(g.NpcColdMul - 1.05) < 0.0001, null);
+            Check("支书声誉 ×1.10", Math.Abs(g.NpcRepMul - 1.10) < 0.0001, null);
+            Check("支书罚款 ×0.90", Math.Abs(g.NpcFineMul - 0.90) < 0.0001, null);
+            // 10 天无互动衰减（支书不与剧情链挂钩，干净）
+            GameState d = new GameState(20240605);
+            d.CardChance = 0; d.Security = 3; d.Money = 100000;
+            d.NpcLastInteract[3] = 1;
+            d.Advance(1440 * 11, true);
+            Check("久不互动好感衰减", d.NpcFavor[3] < 20, d.NpcFavor[3].ToString("0"));
+        }
+
+        static void TestChains()
+        {
+            Section("剧情链");
+            Check("链卡识别", Cfg.IsChainCard("chainA_1") && !Cfg.IsChainCard("netmon"), null);
+            Check("取链卡", Cfg.GetChainCard("A", 0) != null && Cfg.GetChainCard("A", 0).Id == "chainA_1", null);
+            Check("解析链号", Cfg.ChainIdFromCard("chainB_2") == "B", Cfg.ChainIdFromCard("chainB_2"));
+            GameState g = new GameState(20240606);
+            g.CardChance = 0; g.Security = 3; g.Money = 100000;
+            Check("开局三条链", g.Chains.Count == 3 && g.Chains[0].Act == 0, null);
+            // 强制推进 A 链第一幕
+            g.Chains[0].NextDay = 1;
+            g.Advance(1440 * 2, true);
+            Check("第一幕被推送并结算", g.Chains[0].Act >= 1 && g.CardsDrawn.Contains("chainA_1"), g.Chains[0].Act.ToString());
+            Check("幕间隔 ≥6 天", g.Chains[0].NextDay >= g.DayNumber + 5, g.Chains[0].NextDay + "/" + g.DayNumber);
+            Check("链卡给关联 NPC 加好感", g.NpcFavor[0] > 20, g.NpcFavor[0].ToString("0"));
+            // 走完三幕
+            for (int k = 0; k < 3; k++) { g.Chains[0].NextDay = 1; g.Advance(1440 * 2, true); }
+            Check("三幕走完", g.Chains[0].Done && g.Chains[0].Act >= Cfg.ChainActs, g.Chains[0].Act.ToString());
+            Check("走完计数与成就", g.ChainsDone >= 1 && g.HasAch("story1"), g.ChainsDone.ToString());
+        }
+
+        static void TestRelationSave()
+        {
+            Section("关系剧情存档往返");
+            GameState g = CalmGame();
+            g.NpcFavor[0] = 45; g.NpcFavor[1] = 10; g.NpcFavor[2] = 80; g.NpcFavor[3] = 30;
+            g.NpcLastInteract[0] = 12; g.NpcLastGiftSeason[2] = 5;
+            g.ChainsDone = 1;
+            g.Chains[0].Act = 2; g.Chains[0].NextDay = 30; g.Chains[0].Done = false;
+            g.Chains[1].Act = 3; g.Chains[1].Done = true;
+            string path = TestFile("relation.txt");
+            string err; double off;
+            Check("关系存档写入", SaveSystem.Save(g, path, out err), err);
+            GameState rr = SaveSystem.Load(path, out off, out err);
+            Check("关系存档读回", rr != null, err);
+            if (rr != null)
+            {
+                Check("好感往返", Math.Abs(rr.NpcFavor[0] - 45) < 0.01 && Math.Abs(rr.NpcFavor[2] - 80) < 0.01, null);
+                Check("互动与送礼季往返", rr.NpcLastInteract[0] == 12 && rr.NpcLastGiftSeason[2] == 5, null);
+                Check("剧情完成数往返", rr.ChainsDone == 1, null);
+                Check("链进度往返", rr.Chains[0].Act == 2 && rr.Chains[0].NextDay == 30 && rr.Chains[1].Done, null);
+            }
+            string old = TestFile("relation_old.txt");
+            System.IO.File.WriteAllText(old, "=== 养猪大亨 存档 v1.9 ===\r\n金币=6000\r\n[猪栏]\r\n[猪栏结束]\r\n=== 存档结束 ===\r\n");
+            GameState o = SaveSystem.Load(old, out off, out err);
+            Check("旧档默认好感与链", o != null && Math.Abs(o.NpcFavor[0] - 20) < 0.01 && o.Chains.Count == 3 && o.Chains[0].Act == 0, err);
         }
 
         static bool UniqueAchIds()

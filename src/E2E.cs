@@ -147,6 +147,12 @@ namespace PigTycoon
             e2a.Sold = 30; e2a.Born = 10; e2a.Died = 2; e2a.Rank = 0; e2a.Prize = 5000;
             e2a.FeedCost = 1000; e2a.WageCost = 2000; e2a.InterestCost = 300; e2a.FineCost = 0; e2a.UpkeepCost = 500;
             g1.YearReports.Add(e2a);
+            // v2.5 关系网 + 剧情链
+            g1.NpcFavor[0] = 45; g1.NpcFavor[2] = 80;
+            g1.NpcLastInteract[0] = 12; g1.NpcLastGiftSeason[2] = 5;
+            g1.ChainsDone = 1;
+            g1.Chains[0].Act = 2; g1.Chains[0].NextDay = 30;
+            g1.Chains[1].Act = 3; g1.Chains[1].Done = true;
 
             double priceBefore = g1.MarketPrice;
             int reportsBefore = g1.Reports.Count;
@@ -190,6 +196,8 @@ namespace PigTycoon
             C("存档含对手段", txt.Contains("[对手]"), null);
             C("存档含年报段", txt.Contains("[年报]"), null);
             C("存档含挑战模式键", txt.Contains("挑战模式="), null);
+            C("存档含剧情段", txt.Contains("[剧情]"), null);
+            C("存档含好感键", txt.Contains("好感="), null);
 
             int pigsBefore = g1.Pigs.Count;
             string firstPig = g1.Pigs[0].Name;
@@ -244,6 +252,9 @@ namespace PigTycoon
             C("年报被恢复", g2.YearReports.Count >= 1 && g2.YearReports[0].Rank == 0 && Math.Abs(g2.YearReports[0].Prize - 5000) < 0.01, g2.YearReports.Count + " 份");
             C("夺冠与年份被恢复", g2.ContestWins == 1 && g2.LastYear == 2, g2.ContestWins + "/" + g2.LastYear);
             C("终身收支被恢复", Math.Abs(g2.LifeIncome - 90000) < 0.01 && Math.Abs(g2.LifeExpense - 40000) < 0.01, g2.LifeIncome.ToString("0"));
+            C("好感被恢复", Math.Abs(g2.NpcFavor[0] - 45) < 0.01 && Math.Abs(g2.NpcFavor[2] - 80) < 0.01, g2.NpcFavor[0].ToString("0"));
+            C("互动送礼季被恢复", g2.NpcLastInteract[0] == 12 && g2.NpcLastGiftSeason[2] == 5, null);
+            C("剧情进度被恢复", g2.ChainsDone == 1 && g2.Chains[0].Act == 2 && g2.Chains[0].NextDay == 30 && g2.Chains[1].Done, g2.ChainsDone.ToString());
             f2.Close(); f2.Dispose();
             Application.DoEvents();
 
