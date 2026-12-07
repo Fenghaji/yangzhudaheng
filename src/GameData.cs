@@ -27,6 +27,36 @@ namespace PigTycoon
         }
     }
 
+    // 一块地：三个乘数把「饲料贵不贵 / 猪长得快不快 / 猪价卖不卖得上」和「疫情、环保」摊开
+    public class FarmInfo
+    {
+        public string Id;
+        public string Name;
+        public string Desc;
+        public double Price;
+        public double UpkeepMul;      // 租金与场地开销，乘在每日维护费上
+        public double GrowthMul;      // 长势系数
+        public double FeedMul;        // 饲料采购价系数
+        public double SellMul;        // 卖猪售价系数
+        public double DiseaseMul;     // 疫情发生率系数
+        public string Hint;
+
+        public FarmInfo(string id, string name, string desc, double price, double upkeepMul, double growthMul,
+            double feedMul, double sellMul, double diseaseMul, string hint)
+        {
+            Id = id;
+            Name = name;
+            Desc = desc;
+            Price = price;
+            UpkeepMul = upkeepMul;
+            GrowthMul = growthMul;
+            FeedMul = feedMul;
+            SellMul = sellMul;
+            DiseaseMul = diseaseMul;
+            Hint = hint;
+        }
+    }
+
     public class AchInfo
     {
         public string Id;
@@ -42,6 +72,40 @@ namespace PigTycoon
     }
 
     // 原料：能量料（玉米/麦麸）、蛋白料（豆粕/花生粕/鱼粉）、矿物质预混料
+    // 一种传染病：现实里真有、真正会让猪场倾家荡产的那几种
+    public class DiseaseType
+    {
+        public string Id;
+        public string Name;
+        public double Lethal;     // 扑杀/死亡时掉多少健康
+        public double KillRate;   // 上报扑杀之外，自然死亡的比例系数
+        public double Spread;     // 扩散强度倍率
+        public double Fine;       // 私自处理被抓的罚款基数
+        public double PayPerPig;  // 上报扑杀时每头补偿
+        public string Desc;
+
+        public DiseaseType(string id, string name, double lethal, double killRate, double spread, double fine, double payPerPig, string desc)
+        {
+            Id = id; Name = name; Lethal = lethal; KillRate = killRate; Spread = spread;
+            Fine = fine; PayPerPig = payPerPig; Desc = desc;
+        }
+    }
+
+    // 防疫物资：不是摆设，库存见底的时候疫情就只能硬扛
+    public class SupplyType
+    {
+        public string Id;
+        public string Name;
+        public double Price;      // 单价
+        public double PackSize;   // 一次买多少
+        public string Effect;     // 一句话说明
+
+        public SupplyType(string id, string name, double price, double packSize, string effect)
+        {
+            Id = id; Name = name; Price = price; PackSize = packSize; Effect = effect;
+        }
+    }
+
     public class Ingredient
     {
         public string Id;
@@ -86,6 +150,8 @@ namespace PigTycoon
         public int MinCount;
         public double MinRep;
         public double RepPerPig;
+        // 有多少头猪够格上这份报价：买家挑猪而不是乱收
+        public int Eligible;
         public bool Contract;
         public double TargetPrice;
 
@@ -190,6 +256,46 @@ namespace PigTycoon
         }
     }
 
+    // 事件卡的一个选项：按钮上写什么、点了会怎样
+    public class EventChoice
+    {
+        public string Label;
+        public string Detail;
+        public double Money;
+        public double Rep;
+        public double MeatMul;
+        public double PigletMul;
+        public int EventDays;
+        public double Clean;
+        public int Vaccine;
+        public double MarketMul;
+        public string Epidemic;
+        public string Result;
+
+        public EventChoice(string label, string detail, double money, double rep, string result)
+        {
+            Label = label; Detail = detail; Money = money; Rep = rep; Result = result;
+            MeatMul = 1.0; PigletMul = 1.0; MarketMul = 1.0;
+        }
+    }
+
+    // 事件卡：一张纸，一个选择，代价写在选项上
+    public class EventCard
+    {
+        public string Id;
+        public string Title;
+        public string Body;
+        public int Weight;
+        public double RepMin;
+        public int PigsMin;
+        public EventChoice[] Choices;
+
+        public EventCard(string id, string title, string body, int weight, double repMin, int pigsMin, EventChoice[] choices)
+        {
+            Id = id; Title = title; Body = body; Weight = weight; RepMin = repMin; PigsMin = pigsMin; Choices = choices;
+        }
+    }
+
     public static class Cfg
     {
         public const double GameMinutesPerRealSecond = 6.0;
@@ -198,7 +304,7 @@ namespace PigTycoon
         public const double StartFeed = 100.0;
         public const double BaseFeedPrice = 3.5;
         public const int MaxOfflineHours = 8;
-        public const string Version = "1.5";
+        public const string Version = "1.9";
 
         // ---- 肉价行情：现在走「猪周期」，峰谷各约 40 天，整天数 160 天 ----
         public const double MarketMin = 0.55;
@@ -322,6 +428,51 @@ namespace PigTycoon
         public const double PurchaseFee = 60.0;
         public const int PurchaseChance = 26;
 
+        // ---- 防疫：五种现实里真实存在的猪场大病 ----
+        public static readonly DiseaseType[] Diseases = new DiseaseType[]
+        {
+            new DiseaseType("asf", "非洲猪瘟", 0.85, 0.85, 1.6, 1200, 260,
+                "没有疫苗、没有特效药，一头发病全栏遭殃。现实里发现就得上报扑杀。"),
+            new DiseaseType("fmd", "口蹄疫", 0.55, 0.45, 1.3, 900, 200,
+                "传播极快，幼猪死亡率高，成年猪掉膘厉害。属于一类动物疫病，必须上报。"),
+            new DiseaseType("prrs", "猪蓝耳病", 0.35, 0.30, 1.1, 600, 150,
+                "母猪流产、仔猪呼吸困难，慢性消耗，猪场常年甩不掉。"),
+            new DiseaseType("csf", "猪瘟（古典）", 0.60, 0.55, 1.2, 800, 190,
+                "有疫苗但要按时免疫，漏一次就可能全场爆发。"),
+            new DiseaseType("ped", "流行性腹泻", 0.30, 0.35, 1.4, 500, 120,
+                "仔猪几乎全死，成年猪拉稀掉膘，冬天最容易来。"),
+        };
+
+        // ---- 防疫物资：消毒药、疫苗、隔离服、检测试剂 ----
+        public static readonly SupplyType[] Supplies = new SupplyType[]
+        {
+            new SupplyType("disinfect", "消毒药", 12.0, 20.0, "每公斤够全场消一次毒，消毒是防疫的第一道墙"),
+            new SupplyType("vaccine", "疫苗", 45.0, 10.0, "打一头用一支，免疫期内大幅降低感染率"),
+            new SupplyType("suit", "隔离服", 30.0, 5.0, "封场期间进出都要用，没有就只能硬扛扩散"),
+            new SupplyType("test", "检测试剂", 80.0, 5.0, "抽检用，能提前看出谁是带毒猪"),
+        };
+
+        public static DiseaseType GetDisease(string id)
+        {
+            for (int i = 0; i < Diseases.Length; i++) if (Diseases[i].Id == id) return Diseases[i];
+            return null;
+        }
+
+        public static SupplyType GetSupply(string id)
+        {
+            for (int i = 0; i < Supplies.Length; i++) if (Supplies[i].Id == id) return Supplies[i];
+            return null;
+        }
+
+        // ---- 防疫相关常量 ----
+        public const double BioIsolatePrice = 1800.0;   // 隔离栏
+        public const double BioLockdownPrice = 2600.0;  // 封场围栏与洗消通道
+        public const double ReportRepLoss = 12.0;       // 上报防疫部门掉多少声誉
+        public const double CoverupFineMin = 0.6;       // 私自处理被抓，罚款 = 存栏价值 × 这个系数起
+        public const int CoverupDays = 4;               // 私自处理压多久会被发现
+        public const double CoverupRisk = 0.25;         // 每天被查到的概率
+        public const int OutbreakWarnDays = 1;          // 发现后留一天做决定
+
         public static readonly PurchaseType[] PurchaseTypes = new PurchaseType[]
         {
             new PurchaseType("piglet", "小猪求购", "外村农户来收小猪", 1, 1.35, 4, "养殖户想补栏，专挑栏里的仔猪，按头给价，比当初买仔猪还贵一点。"),
@@ -329,11 +480,137 @@ namespace PigTycoon
             new PurchaseType("sow", "后备母猪求购", "邻场来补后备母猪", 4, 1.60, 4, "隔壁猪场要补后备，收没配过、肚里没崽的小母猪。")
         };
 
-        public static PurchaseType GetPurchaseType(string id)
+public static PurchaseType GetPurchaseType(string id)
         {
             for (int i = 0; i < PurchaseTypes.Length; i++)
             {
                 if (PurchaseTypes[i].Id == id) return PurchaseTypes[i];
+            }
+            return null;
+        }
+
+        // ---- 事件卡：一封信递到手上，你得在几个选项里挑一个 ----
+        // 金钱写成「存栏价值 × 系数」，是因为这个数必须跟着行情走，写死一个数会失真。
+        private static EventChoice C(string label, string detail, double money, double rep, string result)
+        {
+            return new EventChoice(label, detail, money, rep, result);
+        }
+
+        // 有效期内的加成：肉价、仔猪价、清洁度、疫苗、一次性行情涨跌
+        private static EventChoice Buff(string label, string detail, double money, double rep, double meat, double piglet, int days, string result)
+        {
+            EventChoice c = new EventChoice(label, detail, money, rep, result);
+            c.MeatMul = meat; c.PigletMul = piglet; c.EventDays = days;
+            return c;
+        }
+
+        private static EventChoice Jolt(string label, string detail, double money, double rep, double market, string result)
+        {
+            EventChoice c = new EventChoice(label, detail, money, rep, result);
+            c.MarketMul = market;
+            return c;
+        }
+
+        public static readonly EventCard[] Cards = new EventCard[]
+        {
+            new EventCard("netmon", "网红来带货", "镇上来了个拍短视频的，说要给咱家的黑猪拍条视频，一夜能火。可人家也要吃饭，出场费开口就是一笔钱。",
+                8, 12, 1, new EventChoice[]
+                {
+                    Buff("花钱请她拍", "肉价顶起来十来天", -2000, 2, 1.15, 1.0, 12, "视频爆了，城里人开车来排队买猪，肉价连着十来天都比外头高"),
+                    C("让她先试拍，只给一头猪", "不花钱，但人家拍得敷衍", 0, 0, "试拍的那条没什么人看，不过场里倒是热闹了一天"),
+                    C("不接，猪圈不给人看", "干净，也不用应酬", 0, 0, "你把人送走了。场子是清净，可镇上那点名气也就散了")
+                }),
+            new EventCard("vendetta", "村民堵了拉料的车", "村口的路是村民的晒谷场，昨天一头猪拱了人家的菜地，今天料车就被拦下了。",
+                7, 0, 1, new EventChoice[]
+                {
+                    C("赔菜地钱，把事压下来", "和气生财", -1500, 4, "菜地按市价赔了，村里人念你一句实在，愿意出来帮忙的人多了"),
+                    C("去赔个不是，帮着补种", "不花钱，但一身土", 0, 1, "你蹲在地里帮人补了半垄菜，村民嘴上不说，路是通了"),
+                    C("不理，自己搬料", "省了钱，结下梁子", 0, -5, "路通了，可村里人说你猪场傲慢，往后再有事没人搭把手")
+                }),
+            new EventCard("subsidy", "镇上下来一笔补贴", "文件写着：存栏 20 头以上的规模场，按头补 120 元，要报材料、要验收、要跑两趟镇上。",
+                8, 0, 1, new EventChoice[]
+                {
+                    C("按真实存栏报", "按头补贴，账也干净", 1, 3, "材料交上去，按实际头数领了补贴，镇上的人记下了你这本账"),
+                    C("把存栏往多了报", "多领一倍，赌没人来数", 2, -6, "多报了十几头，钱是多领了，只是这账往后一年都得圆"),
+                    C("不报，省下跑腿时间", "不拿这份钱", 0, 0, "你懒得跑那两趟，钱就让别人领走了")
+                }),
+            new EventCard("glut", "卖不完的猪压栏了", "收猪的车连着几天不来，栏里的猪一天比一天重，料钱也一天比一天多。",
+                6, 0, 0, new EventChoice[]
+                {
+                    Buff("咬牙等一等", "赌后面有人上门", 0, 0, 1.0, 1.0, 0, ""),
+                    Jolt("去外地找车，贴运费", "当场出货，肉价略高一点", 0.2, 0, 1.03, "车来了，猪都走了。价还是那个价，只是多跑一趟亏了点运费"),
+                    C("先卖一半，剩下的压着", "不赌全集，也不全输", 0, 0, "")
+                }),
+            new EventCard("vet", "兽医站来驻场", "县里的兽医站想在咱场挂个点，一周来两趟，条件是场里出车位费和驻场补贴。",
+                7, 15, 1, new EventChoice[]
+                {
+                    C("签一年，付驻场费", "往后大病来得晚", -3000, 4, "兽医站挂了牌，每天有人来看圈，心里踏实多了"),
+                    C("只请人来看一趟", "花小钱排个隐患", -600, 0, "兽医看了一圈，说别的都好，就是把通风道扫一扫"),
+                    C("不签，自家管", "省钱，但靠运气", 0, 0, "你把这事推了，圈里的事还得自己盯着")
+                }),
+            new EventCard("rumor", "群里传咱家猪有问题", "村口的群里有人说，你们家的猪喂了不该喂的东西。一上午工夫，三个老买家都没提这茬。",
+                6, 5, 1, new EventChoice[]
+                {
+                    C("把检测报告贴出去", "花钱做检测，用证据说话", -1200, 6, "检测报告贴到群里，说话的人没回声了，反倒是几家来问怎么合作的"),
+                    C("请人喝顿酒", "面子上的事，面子上了", -800, 2, "一顿酒把疙瘩化开，只是谁都知道这钱是怎么花的"),
+                    C("不理，清者自清", "不管，看能不能熬过去", 0, 1, "你一句没说，谣言自己瘸了，只是这阵子来问价的人明显少了")
+                }),
+            new EventCard("hogpen", "猪圈塌了一角", "半夜下了一场连着的大雨，后墙的排水沟堵死，猪圈塌了一角，还压伤了两头。",
+                5, 0, 3, new EventChoice[]
+                {
+                    C("连夜抢修，把墙脚加固", "猪不再受惊", -2500, 2, "天没亮墙就立起来了，两头的伤也上了药，圈里静了一整天"),
+                    C("先挪猪，明天再修", "省了夜工钱，但场里乱", -600, -1, "猪挪到东边挤了一夜，到早上有两头不肯吃料"),
+                    C("拿砖随便垫一垫", "糊弄过去，赌不再下雨", 0, -2, "墙角的砖垫得不牢，兽医路过看了一眼，没说话")
+                }),
+            new EventCard("glutton", "镇上要办流水席", "镇上中秋节要办一场流水席，要摆两天，主办方来问：能不能先赊半扇猪，节后结账。",
+                6, 8, 1, new EventChoice[]
+                {
+                    C("赊半扇，节后再结", "可能收不回来", 0, 0, "半扇猪当天就拉走了。节后那笔钱是还的，只是拖了半个月"),
+                    C("只卖不赊，现结", "现金落袋", 600, 2, "半扇猪按现价结清，主办方说你这人直"),
+                    Jolt("趁机涨价卖", "镇上人急，价就硬", 1100, -2, 1.0, "价掰得硬，主办方嘴上答应了，可年底会上没人再提你")
+                }),
+            new EventCard("motor", "饲料车在山路上翻了", "拉玉米麸的车在半道上翻了，一车料撒了一地，司机没事，车得修。",
+                5, 0, 1, new EventChoice[]
+                {
+                    C("出钱修车，料自己去捡", "能捡回一部分", -500, 2, "料捡回来二十来斤，掺着用掉了，司机隔天把谢意带到了镇上"),
+                    C("按合同让车队赔", "打官司伤和气", 0, -3, "车队按合同赔了料钱，只是之后再叫车，人家总说排满了"),
+                    C("不管，料先不买", "省下这份钱", 0, 0, "你把单子退了，料仓见底的时候只能掺着喂")
+                }),
+            new EventCard("vacc", "县里组织免费打疫苗", "防疫站下乡，给规模场免费打一轮，条件是排队等，猪得在栏里不许动。",
+                6, 0, 1, new EventChoice[]
+                {
+                    C("排一天队，全场都打", "今天做不成别的", 0, 2, "从早排到黑，一百来头全打上了，这阵子心里安稳"),
+                    C("挑半大猪打", "省事，但小的漏了", 0, 1, "打了一半，小的等着下一轮到"),
+                    C("不排，回头自己买苗", "自己掏钱，时间自己安排", 0, 0, "你说的没错，只是自己掏的这份钱可不便宜")
+                }),
+            new EventCard("stray", "一条野狗咬了猪", "一早有人看见一条野狗在栏边乱窜，一头仔猪的腿上有口子。",
+                5, 0, 1, new EventChoice[]
+                {
+                    C("马上打针，全场消毒", "花点钱，不留隐患", -800, 3, "当天就处理干净，之后一周每天有人绕着场走一圈"),
+                    C("先观察几天", "省下这笔钱", 0, 0, "那头猪没出事，你也算是运气好"),
+                    C("把狗打跑了事", "事没办完", 0, -2, "狗是打跑了，可一说这口子是怎么来的，谁也不好接话")
+                }),
+            new EventCard("river", "环保来查排污口", "环保站的人踩着雨靴来了，说下游的河水有点浑，要看看咱的排污口。",
+                5, 18, 1, new EventChoice[]
+                {
+                    C("配合检查，该改就改", "先花钱把污水引走", -1200, 4, "检查完当场提了三条整改意见，你当天就动工，人家走时还留了电话"),
+                    C("塞个红包打发", "一次能过，但不是长久事", -600, -2, "人走了。你知道这不是长久事"),
+                    C("据理力争，不服就复核", "声名在外，但伤和气", 0, 1, "你把复核申请递上去了，事情闹得不大，可脸面上不好看")
+                }),
+            new EventCard("road", "镇上要修条路", "村里修路要各家分摊。修通之后从镇口到咱场能少走七八里，料车和收猪车都省事。",
+                6, 10, 1, new EventChoice[]
+                {
+                    C("出钱摊派", "路一通，运费明显降", -3000, 5, "路修到门口的那天，全村人都来了，往后车进来再不用绕山"),
+                    C("凑个份子", "尽个心", -800, 2, "修路的钱凑上了，你家门口那截修得比别处平整"),
+                    C("不出，让别人出", "省钱，但往后都记得", 0, -4, "路照样修通了，只是村口谁家出的这个数，都记得")
+                })
+        };
+
+        public static EventCard GetCard(string id)
+        {
+            for (int i = 0; i < Cards.Length; i++)
+            {
+                if (Cards[i].Id == id) return Cards[i];
             }
             return null;
         }
@@ -344,6 +621,67 @@ namespace PigTycoon
         public static readonly int[] CleanerPrice = new int[] { 4000, 12000, 30000, 80000, 200000 };
         public static readonly int[] ClinicPrice = new int[] { 6000, 18000, 45000, 110000, 260000 };
         public static readonly int[] SecurityPrice = new int[] { 8000, 25000, 60000 };
+
+        // ---- 选址：一块地一种活法 ----
+        // 每项都是对既有公式的乘数，地块之间的差别不新增规则，只改已有效果的系数
+        public static readonly FarmInfo[] Farms = new FarmInfo[]
+        {
+            new FarmInfo("hillside", "山区坡地",
+                "地便宜，草料管够，就是太冷、太潮，猪长得慢，又好发瘟疫；拉猪的车进不来，卖价也压得低。",
+                6000, 0.06, 0.90, 1.25, 0.92, 0.85,
+                "便宜地皮适合先活下来，慢慢熬到有钱再换地方"),
+            new FarmInfo("plain", "平原粮区",
+                "挨着玉米地，饲料最便宜，路也顺。正因为大家都在这儿养猪，猪价卖不高。",
+                24000, 0.05, 1.00, 0.86, 1.00, 0.96,
+                "饲料便宜到极致，适合自繁自养、走量"),
+            new FarmInfo("suburb", "城郊园区",
+                "离屠宰场和菜市场都近，猪价卖得贵，环保查得最凶，租金最贵。",
+                56000, 0.05, 1.08, 1.12, 1.20, 1.18,
+                "卖价最高，但环保和租金两条压力一起压下来"),
+        };
+
+        public static FarmInfo GetFarm(string id)
+        {
+            for (int i = 0; i < Farms.Length; i++) if (Farms[i].Id == id) return Farms[i];
+            return Farms[1];
+        }
+
+        public static int FarmIndex(string id)
+        {
+            for (int i = 0; i < Farms.Length; i++) if (Farms[i].Id == id) return i;
+            return 1;
+        }
+
+        // 换个场只能搬走回本的六成：猪搬不过去、料搬不过去、圈舍地皮全归上家
+        public const double MoveSalvage = 0.60;
+        // 换场之后头一茬猪不认识你的老客户，售价先按八成算，养满 40 天慢慢回到原价
+        public const double MoveSellPenalty = 0.20;
+        public const double MoveSettleDays = 40.0;
+
+        // ---- 环保：粪污积累 + 处理设施 + 抽检 ----
+        // 每头猪每天排多少公斤粪污
+        public const double ManurePerPig = 4.0;
+        // 四种解法各自的能力，单位「可消纳的猪头数」：露天堆肥最便宜也最占地方
+        public const double ManureCapDump = 4.0;
+        public const double ManureCapCompost = 8.0;
+        public const double ManureCapSeparate = 12.0;
+        public const double ManureCapBiogas = 16.0;
+        public static readonly int[] ManurePrice = new int[] { 5000, 16000, 40000, 90000 };
+        public static readonly string[] ManureName = new string[] { "露天堆肥", "发酵床", "干湿分离", "沼气池" };
+        public static readonly string[] ManureDesc = new string[]
+        {
+            "挖个坑先堆着，能拖几天是几天",
+            "铺垫料让粪自己发酵，省事，能多养一倍",
+            "把干粪湿尿分开送，处理量翻倍",
+            "沼气池把粪变气，最费钱也最干净"
+        };
+        // 排放超过消纳能力之后，每超一成，抽检时被抓的概率涨这么多
+        public const double ManureRiskPerUnit = 0.30;
+        public const int ManureCheckEvery = 20;
+        public const int ManureWarnDays = 5;
+        public const double ManureFine = 3000.0;
+        public const double ManureFinePerPig = 400.0;
+        public const int ManureStopDays = 3;
 
         // ---- 农场阶段：散户 → 合作社 → 规模化猪场 ----
         public static readonly string[] StageName = new string[] { "散户", "合作社", "规模化猪场" };
@@ -359,6 +697,18 @@ namespace PigTycoon
         public static readonly int[] StageNeedRep = new int[] { 15, 45, 0 };
         public static readonly int[] StageNeedPigs = new int[] { 8, 20, 0 };
         public static readonly double[] StageNeedMoney = new double[] { 20000, 120000, 0 };
+        // ---- 衍生生意：代养订单 + 自营屠宰与冷链 ----
+        // 集团代养：按存栏头数每天给固定的代养费，猪长到均重他们就拉走
+        public const double ContractBase = 3.2;
+        public const int ContractRepMin = 20;
+        public const int ContractDays = 20;
+        // 一头毛猪能出多少公斤白条；肉价在毛猪价上多加两道（加工 + 冷链）
+        public const double MeatKg = 0.72;
+        public const double ColdCapacity = 400.0;
+        public const double ColdRot = 0.9;
+        public static readonly double[] ColdPrice = new double[] { 6000, 18000, 45000 };
+        public const double ColdPower = 12.0;
+
         // 各阶段经营加成：维护费折扣 / 声誉获取倍率 / 售价议价
         public static readonly double[] StageUpkeepMul = new double[] { 1.0, 0.7, 0.5 };
         public static readonly double[] StageRepMul = new double[] { 1.0, 1.5, 2.0 };

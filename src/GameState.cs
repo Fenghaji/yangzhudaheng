@@ -77,6 +77,39 @@ namespace PigTycoon
 
         public double OfferDrift;
 
+        // ---- 防疫：物资库存、场区设施、疫情账本 ----
+        public double Disinfect;      // 消毒药 公斤
+        public double Vaccine;        // 疫苗 支
+        public double Suit;           // 隔离服 套
+        public double TestKit;        // 检测试剂 份
+        public bool BioIsolate;       // 隔离栏
+        public bool BioLockdown;      // 封场围栏与洗消通道
+        public int LockdownDaysLeft;  // 封场还能撑几天
+        public string DiseaseId;      // 正在爆发的病，空 = 没疫情
+        public int DiseaseDaysLeft;
+        public int DiseaseTotalDays;
+        public double CoverupDaysLeft;  // 私自处理 → 0 = 已了结
+        public int ReportedCount;
+        public int CulledCount;
+        public int CoverupCaught;
+        public double TotalCullPay;
+        public double TotalFine;
+
+        // ---- 代养订单 / 自营屠宰与冷链 ----
+        public int ContractDaysLeft;      // 代养合同还剩几天到期
+        public double ContractPaid;       // 代养累计收了多少
+        public int ContractFail;          // 中途毁掉的代养合同
+        public int ContractDone;          // 到期的代养合同数
+        public List<int> ContractPigs;    // 压给合同、不许随便卖的猪
+        public int SlaughterLv;           // 屠宰场等级，0 = 没建
+        public double ColdKg;             // 冷库里白条的库存公斤数
+        public int TotalButcher;          // 累计屠宰头数
+
+        // 事件卡：手上那张还没做决定的卡，和已经翻过的卡（同一张不会连着来）
+        public EventCard PendingCard;
+        public List<string> CardsDrawn;
+        public int CardsSeen;
+
         public int TotalSold;
         public double TotalEarned;
         public double TotalFeedUsed;
@@ -95,10 +128,26 @@ namespace PigTycoon
         public double FeedMul;
         // 猪周期相位（0 = 谷底，0.5 = 峰顶）与持续几天的疫情
         public double CyclePhase;
-        public int OutbreakDaysLeft;
         public List<DayReport> Reports;
         public List<string> AchDone;
         public List<string> AchNew;
+
+        // ---- 选址：这一局站在哪块地上 ----
+        public string FarmId = "plain";
+        public bool Settled = true;      // 换过场之后要重新「落地」
+        public double SettleDays = 0;
+        public int FarmMoves;
+        public List<string> FarmVisited = new List<string>();
+
+        // ---- 环保：粪污库存、处理设施、抽检倒计时 ----
+        public double Manure;
+        public int ManureLv;             // 0 = 没建，1..4 对应 Cfg.ManureName
+        public int CheckDaysLeft;
+        public int StopDaysLeft;         // 停产整顿剩余天数
+        public int TotalChecks;
+        public int TotalFines;
+        public double TotalFinePay;
+        public int CleanInspections;
 
         public int NextId;
         public List<Pig> Pigs;
@@ -112,11 +161,28 @@ namespace PigTycoon
 
         private double dayProfit { get { return dayIncome - dayExpense; } }
 
-        public GameState()
+        // 自检/E2E 跑的时候关掉系统时间播种：整套测试在同一秒里连开几十个档，
+        // 同样的时间种子会让不同用例拿到一模一样的随机流，失败因此「不可复现」
+        public static bool DeterministicSeeds = false;
+        public static int SeedCounter = 0;
+
+        // 种子统一按时间生成并显式记下来：.NET Framework 的 new Random() 时间种子只有秒级精度，
+        // 测试里几十个 new GameState() 落在同一秒就会拿到完全一样的随机流，偶发失败会变得「不可复现」
+        private static int NextSeed()
         {
-            Rnd = new Random();
+            SeedCounter++;
+            if (DeterministicSeeds) return SeedCounter * 104729;
+            return unchecked((int)(DateTime.Now.Ticks + SeedCounter * 7919));
+        }
+
+        public GameState() : this(-1) { }
+
+        public GameState(int seed)
+        {
+            Rnd = seed < 0 ? new Random(NextSeed()) : new Random(seed);
             Pigs = new List<Pig>();
             Logs = new List<string>();
+            CardsDrawn = new List<string>();
             NextId = 1;
             Money = Cfg.StartMoney;
             Feed = Cfg.StartFeed;
@@ -142,6 +208,7 @@ namespace PigTycoon
             EventName = "";
             EventKind = 0;
             EventDaysLeft = 0;
+            ContractPigs = new List<int>();
             Offers = new List<Offer>();
             PurchaseTypeId = "";
             PurchaseDaysLeft = 0;
@@ -151,16 +218,99 @@ namespace PigTycoon
             ContractBroken = 0;
             OfferHistory = new List<string>();
             OfferDrift = 1.0;
+            Disinfect = 0;
+            Vaccine = 0;
+            Suit = 0;
+            TestKit = 0;
+            BioIsolate = false;
+            BioLockdown = false;
+            LockdownDaysLeft = 0;
+            DiseaseId = "";
+            DiseaseDaysLeft = 0;
+            DiseaseTotalDays = 0;
+            CoverupDaysLeft = 0;
             MarketPrice = 1.0;
             MarketHistory = new List<double>();
             CyclePhase = 0.30;
-            OutbreakDaysLeft = 0;
             Reports = new List<DayReport>();
+            ManureLv = 0;
+            CheckDaysLeft = Cfg.ManureCheckEvery;
+            FarmVisited.Add("plain");
             AchDone = new List<string>();
             AchNew = new List<string>();
         }
 
         public int Capacity { get { return Cfg.PenCapacity[PenLevel]; } }
+
+        // ---- 选址 ----
+        public FarmInfo Farm { get { return Cfg.GetFarm(FarmId); } }
+        public double FarmSellMul
+        {
+            get
+            {
+                double settle = 1.0 - Cfg.MoveSellPenalty;
+                if (Settled) settle = 1.0;
+                else
+                {
+                    double k = SettleDays / Cfg.MoveSettleDays;
+                    if (k > 1) k = 1;
+                    settle = 1.0 - Cfg.MoveSellPenalty * (1.0 - k);
+                }
+                return Farm.SellMul * settle;
+            }
+        }
+
+        // ---- 环保：每头猪每天排的粪，减去设施能处理的量 ----
+        public double ManureCap
+        {
+            get
+            {
+                if (ManureLv <= 0) return 0;
+                if (ManureLv == 1) return Cfg.ManureCapDump;
+                if (ManureLv == 2) return Cfg.ManureCapCompost;
+                if (ManureLv == 3) return Cfg.ManureCapSeparate;
+                return Cfg.ManureCapBiogas;
+            }
+        }
+
+        // 超标倍数：0 表示还装得下，>0 就是排不掉的量相对处理能力的比例
+        public double ManureOver
+        {
+            get
+            {
+                double cap = ManureCap;
+                if (Pigs.Count <= 0) return 0;
+                if (cap <= 0) return 1.0;
+                double over = Pigs.Count - cap;
+                return over > 0 ? over / cap : 0;
+            }
+        }
+
+        public bool ManureOverload { get { return ManureOver > 0; } }
+        public bool ManureWarning { get { return ManureOver > 0 && CheckDaysLeft <= Cfg.ManureWarnDays; } }
+        public bool Stopped { get { return StopDaysLeft > 0; } }
+
+        public string ManureLvName
+        {
+            get { return ManureLv <= 0 ? "露天堆放（未处理）" : Cfg.ManureName[ManureLv - 1]; }
+        }
+
+        public double ManurePriceNow
+        {
+            get { return ManureLv >= Cfg.ManurePrice.Length ? 0 : Cfg.ManurePrice[ManureLv]; }
+        }
+
+        public string UpgradeManure()
+        {
+            if (ManureLv >= Cfg.ManurePrice.Length) return "粪污处理已经建到顶了";
+            int price = Cfg.ManurePrice[ManureLv];
+            if (Money < price) return "要 " + Cfg.Money(price) + "，金币不足";
+            Pay(price);
+            ManureLv++;
+            AddLog("【环保】" + ManureLvName + "建好了，现在能处理 " + ManureCap.ToString("0") + " 头猪的粪污");
+            CheckAchievements();
+            return null;
+        }
 
         // ---- 农场阶段 ----
         public string StageName { get { return Cfg.StageName[Stage]; } }
@@ -328,14 +478,18 @@ namespace PigTycoon
         public const double VaxCost = 25.0;
         public const double VaxDays = 30.0;
 
+        // 老接口保留：没有库存疫苗时按单价现场采买（疫苗点拿货），有库存就先扣库存
         public string Vaccinate()
         {
             if (Pigs.Count == 0) return "栏里还没有猪";
-            double cost = VaxCost * Pigs.Count;
+            if (Vaccine >= Pigs.Count) return VaccinateAll();
+            double need = Pigs.Count - Vaccine;
+            double cost = need * VaxCost;
             if (Money < cost) return "请疫苗需要 " + Cfg.Money(cost) + "，钱不够";
             Pay(cost);
             for (int i = 0; i < Pigs.Count; i++) Pigs[i].VaxDaysLeft = VaxDays;
-            AddLog("全场打了疫苗，" + Pigs.Count + " 头猪 30 天内不易被疫情放倒");
+            Vaccine = 0;
+            AddLog("全场打了疫苗，" + Pigs.Count + " 头猪 " + VaxDays.ToString("0") + " 天内不易被疫情放倒");
             return null;
         }
 
@@ -369,7 +523,163 @@ namespace PigTycoon
 
         public double SellValue(Pig p)
         {
-            return p.MarketValue(Reputation, MeatMul * MarketPrice) * StageSellMul * OverweightMul(p.Weight, p.Info.TargetWeight);
+            return p.MarketValue(Reputation, MeatMul * MarketPrice) * StageSellMul * OverweightMul(p.Weight, p.Info.TargetWeight) * FarmSellMul;
+        }
+
+        // ---- 门路生意的两条线：替集团代养（稳但薄），或自己屠宰压着等肉价（险但厚） ----
+        public bool Contracted { get { return ContractDaysLeft > 0; } }
+
+        public int ContractedCount
+        {
+            get
+            {
+                int n = 0;
+                for (int i = 0; i < Pigs.Count; i++) if (Pigs[i].Reserved) n++;
+                return n;
+            }
+        }
+
+        // 代养费按栏里的头数每天结，空栏就一分没有
+        public double ContractDaily { get { return Contracted ? Cfg.ContractBase * Pigs.Count : 0; } }
+
+        public double ColdCap { get { return Cfg.ColdCapacity * SlaughterLv; } }
+
+        public double ColdLeft { get { double r = ColdCap - ColdKg; return r > 0 ? r : 0; } }
+
+        // 白条出厂价：在毛猪行情的骨架上再加一道加工利润和一道冷链溢价
+        public double ColdPricePerKg
+        {
+            get
+            {
+                double meat = Cfg.PricePerKgBase * (1.0 + Reputation * 0.005) * MarketPrice * StageSellMul * 1.35;
+                return meat * (1.0 + 0.3 * SlaughterLv / Cfg.ColdPrice.Length) * Cfg.MeatKg;
+            }
+        }
+
+        public double ColdValue { get { return ColdKg * ColdPricePerKg * 0.9; } }
+
+        public double ColdUpgradePrice
+        {
+            get { return SlaughterLv >= Cfg.ColdPrice.Length ? 0 : Cfg.ColdPrice[SlaughterLv]; }
+        }
+
+        // 冻肉放旧了卖不动，出货价要打折
+        public double ColdFreshMul { get { return ColdKg > ColdCap * 0.8 ? 0.92 : 1.0; } }
+
+        public string StartContract()
+        {
+            if (Contracted) return "已经有一单代养在身了，先把手上的活干完";
+            if (Pigs.Count <= 0) return "栏里一头猪都没有，集团不敢把苗猪放给你";
+            if (Reputation < Cfg.ContractRepMin) return "声誉还不够，要 " + Cfg.ContractRepMin + " 点，集团才肯把猪托给你养";
+            ContractDaysLeft = Cfg.ContractDays;
+            ContractPigs.Clear();
+            for (int i = 0; i < Pigs.Count; i++)
+            {
+                Pigs[i].Reserved = true;
+                ContractPigs.Add(Pigs[i].Id);
+            }
+            AddLog("【生意】接下集团代养订单：栏里 " + ContractPigs.Count + " 头，每头每天 " + Cfg.Money2(Cfg.ContractBase)
+                + "，共 " + Cfg.ContractDays + " 天");
+            CheckAchievements();
+            return null;
+        }
+
+        // 毁约：猪还回来，声誉掉一截，钱一分不给
+        public void BreakContract()
+        {
+            if (!Contracted) return;
+            FreeContractPigs(false);
+            ContractDaysLeft = 0;
+            ContractFail++;
+            Reputation -= 6;
+            if (Reputation < 0) Reputation = 0;
+            AddLog("【生意】代养合同毁约了，声誉 -6");
+        }
+
+        private void FreeContractPigs(bool butcher)
+        {
+            for (int i = Pigs.Count - 1; i >= 0; i--)
+            {
+                Pig p = Pigs[i];
+                if (!p.Reserved) continue;
+                p.Reserved = false;
+                // 合同猪长到均重，集团直接拉走，不经过玩家的收猪渠道
+                if (butcher && p.IsMature) Pigs.Remove(p);
+            }
+            ContractPigs.Clear();
+        }
+
+        public int ButcherReadyCount
+        {
+            get
+            {
+                int n = 0;
+                for (int i = 0; i < Pigs.Count; i++) if (Pigs[i].IsMature) n++;
+                return n;
+            }
+        }
+
+        // 自己杀，赚的是加工那道钱；但白条进冷库，卖不卖得掉看行情
+        public string Butcher(int n)
+        {
+            if (SlaughterLv <= 0) return "还没建屠宰场，先去「生意」里投一处";
+            if (n <= 0) return "至少杀一头";
+            List<Pig> list = new List<Pig>();
+            for (int i = 0; i < Pigs.Count && list.Count < n; i++)
+            {
+                Pig p = Pigs[i];
+                if (!p.IsMature || p.Reserved) continue;
+                list.Add(p);
+            }
+            if (list.Count < n) return "达标能杀的只有 " + list.Count + " 头";
+            double meat = 0;
+            int k = 0;
+            while (k < list.Count && meat + list[k].Weight * Cfg.MeatKg <= ColdLeft)
+            {
+                meat += list[k].Weight * Cfg.MeatKg;
+                k++;
+            }
+            if (k <= 0) return "冷库装不下，还能进 " + ColdLeft.ToString("0") + " 公斤白条";
+            if (k < list.Count) list.RemoveRange(k, list.Count - k);
+            for (int i = 0; i < list.Count; i++)
+            {
+                Pigs.Remove(list[i]);
+                ColdKg += list[i].Weight * Cfg.MeatKg;
+                TotalButcher++;
+                daySold++;
+            }
+            Reputation -= 0.3 * list.Count;
+            if (Reputation < 0) Reputation = 0;
+            AddLog("【屠宰】宰了 " + list.Count + " 头，入库白条 " + meat.ToString("0") + " 公斤，等肉价出货");
+            CheckAchievements();
+            return null;
+        }
+
+        public string SellCold(double kg)
+        {
+            if (ColdKg <= 0) return "冷库是空的，先杀几头放进去";
+            if (kg <= 0) return "至少卖 1 公斤";
+            if (kg > ColdKg) kg = ColdKg;
+            double v = kg * ColdPricePerKg * 0.9 * ColdFreshMul;
+            ColdKg -= kg;
+            if (ColdKg < 0.001) ColdKg = 0;
+            Earn(v);
+            TotalEarned += v;
+            AddLog("【冷链】出货白条 " + kg.ToString("0") + " 公斤，收入 " + Cfg.Money(v));
+            CheckAchievements();
+            return null;
+        }
+
+        public string UpgradeCold()
+        {
+            if (SlaughterLv >= Cfg.ColdPrice.Length) return "屠宰场已经建到最大，冷链能装下的都装下了";
+            double price = Cfg.ColdPrice[SlaughterLv];
+            if (Money < price) return "差 " + Cfg.Money(price - Money) + "，钱不够";
+            Pay(price);
+            SlaughterLv++;
+            AddLog("【车间】屠宰场扩到 Lv." + SlaughterLv + "，冷库容量 " + ColdCap.ToString("0") + " 公斤");
+            CheckAchievements();
+            return null;
         }
 
         // 上门报价的每公斤价：品种基价 × 声誉 × 猪周期行情 × 报价倍率 × 当日浮动。不乘性格/健康，
@@ -378,6 +688,23 @@ namespace PigTycoon
         {
             double mul = o.Contract ? 1.0 : (o.Mul * OfferDrift);
             return Cfg.PricePerKgBase * (1.0 + Reputation * 0.005) * MarketPrice * mul;
+        }
+
+        private void RefreshEligible()
+        {
+            if (Offers == null) return;
+            for (int i = Offers.Count - 1; i >= 0; i--)
+            {
+                Offer o = Offers[i];
+                o.Eligible = 0;
+                for (int j = 0; j < Pigs.Count; j++) if (o.Accepts(Pigs[j])) o.Eligible++;
+                // 挑不到猪的买家不会干等：当天就撤
+                if (o.Eligible <= 0 && Pigs.Count > 0)
+                {
+                    AddLog("【收猪】" + o.BuyerName + " 看了看没有合适的猪，空车走了");
+                    Offers.RemoveAt(i);
+                }
+            }
         }
 
         // 这头猪在这份报价下值多少钱
@@ -492,6 +819,7 @@ namespace PigTycoon
         {
             if (o == null) return "这笔报价已经过期了";
             if (StormDaysLeft > 0) return "暴雪封路，车进不来";
+            if (LockdownDaysLeft > 0) return "正在封场，外面的车进不来";
             if (o.Contract) return DeliverContract(o);
             List<Pig> pool = OfferPigs(o);
             if (pool.Count == 0) return "栏里没有 " + o.BuyerName + " 看得上的猪";
@@ -576,8 +904,66 @@ namespace PigTycoon
             return mul < 0.78 ? 0.78 : mul;
         }
 
+        // ---- 选址：卖猪换一块地 ----
+        public double FarmMoveCost
+        {
+            get
+            {
+                double f = Farm.SellMul;
+                double settleBase = 1.0;
+                if (!Settled)
+                {
+                    double k = SettleDays / Cfg.MoveSettleDays;
+                    if (k > 1) k = 1;
+                    settleBase = 1.0 - Cfg.MoveSellPenalty * (1.0 - k);
+                }
+                f /= settleBase;
+                double refund = Cfg.MoveSalvage * (Cfg.Farms[Cfg.FarmIndex(FarmId)].Price + PenLevel * 8000);
+                return refund * f;
+            }
+        }
+
+        public string MoveFarm(string id)
+        {
+            if (Stopped) return "整顿期间不许动，先把排污口处理干净";
+            if (id == FarmId) return "你已经在这块地上了";
+            FarmInfo f = Cfg.GetFarm(id);
+            double refund = Math.Round(FarmMoveCost);
+            double need = f.Price - refund;
+            if (need < 0) need = 0;
+            if (Money < need) return "换到「" + f.Name + "」还差 " + Cfg.Money(need - Money);
+
+            Money -= f.Price;
+            Money += refund;
+
+            // 猪、饲料、设施都搬不过去：新场从一栏仔猪重新开始
+            double lostPigs = Pigs.Count;
+            Pigs.Clear();
+            ContractPigs.Clear();
+            Feed = 0;
+            ColdKg = 0;
+            CornPrice = Cfg.GetIng("corn").Base;
+            SoyPrice = Cfg.GetIng("soy").Base;
+            Manure = 0;
+            FarmId = f.Id;
+            Settled = false;
+            SettleDays = 0;
+            FarmMoves++;
+            if (FarmVisited.IndexOf(FarmId) < 0) FarmVisited.Add(FarmId);
+
+            AddLog("【选址】全家搬到「" + f.Name + "」：地价 " + Cfg.Money(f.Price) + "，旧场折回 " + Cfg.Money(refund)
+                + "，" + lostPigs.ToString("0") + " 头猪和料仓留在了老地方");
+            AddLog("【选址】" + f.Desc + " 头一茬猪卖不上老价，养熟这 40 天就好了");
+            CheckAchievements();
+            return null;
+        }
+
+        // 卖猪入口都先看生产：环保整顿期间猪拉不出去，收猪的车也不许进场
+        public string SellBlocked { get { return Stopped ? MovePen : null; } }
+
         public double SellPig(Pig p)
         {
+            if (Stopped) return 0;
             double v = SellValue(p);
             Earn(v);
             TotalSold++;
@@ -585,6 +971,7 @@ namespace PigTycoon
             daySold++;
             Reputation += 0.6 * StageRepMul;
             Pigs.Remove(p);
+            ContractPigs.Remove(p.Id);
             AddLog("出栏「" + p.Name + "」" + p.Weight.ToString("0.0") + "kg，卖得 " + Cfg.Money(v));
             CheckAchievements();
             return v;
@@ -594,6 +981,7 @@ namespace PigTycoon
         {
             total = 0;
             int n = 0;
+            if (Stopped) return 0;
             List<Pig> list = new List<Pig>();
             for (int i = 0; i < Pigs.Count; i++) if (Pigs[i].IsMature) list.Add(Pigs[i]);
             for (int i = 0; i < list.Count; i++)
@@ -609,6 +997,7 @@ namespace PigTycoon
                     TotalSold++;
                     TotalEarned += SellValue(list[i]);
                     Pigs.Remove(list[i]);
+                    ContractPigs.Remove(list[i].Id);
                 }
                 daySold += n;
                 Reputation += 0.6 * StageRepMul * n;
@@ -621,7 +1010,7 @@ namespace PigTycoon
         // 买料时按「行情价 × 事件倍率」结账
         public double FeedBuyPrice
         {
-            get { return FeedPrice * FeedMul; }
+            get { return FeedPrice * FeedMul * Farm.FeedMul; }
         }
 
         // ---- 饲料原料：价格、解锁、配方 ----
@@ -828,6 +1217,9 @@ namespace PigTycoon
             return "防盗监控";
         }
 
+        // 最近落栏的猪崽（只有界面用得到）：产仔发生在一个 tick 里，界面上不一定正好看到那一帧
+        public List<string> LastNursery = new List<string>();
+
         public void Advance(double minutes, bool offline)
         {
             double left = minutes;
@@ -899,7 +1291,7 @@ namespace PigTycoon
                 double dens = DensityMul();
                 f *= dens;
                 // 配方里的鱼粉、花生粕能实实在在换来长势
-                double phaseMul = Cfg.GrowthMul(p.Weight / b.TargetWeight) * RecipeGrowth;
+                double phaseMul = Cfg.GrowthMul(p.Weight / b.TargetWeight) * RecipeGrowth * p.GrowthGene * p.TraitGrowth * Farm.GrowthMul;
                 if (p.Weight > b.TargetWeight * 1.15) phaseMul = 0;
                 p.Weight += b.GrowthPerDay / Cfg.MinutesPerDay * dt * f * phaseMul;
                 double cap = b.TargetWeight * 1.15;
@@ -910,7 +1302,7 @@ namespace PigTycoon
                 if (p.Sick && p.Health < 45)
                 {
                     // 病得久了才真的掉膘：一头猪染病几天，之前喂的料就白喂了一大截
-                    p.Weight -= b.GrowthPerDay / Cfg.MinutesPerDay * dt * 0.30;
+                    p.Weight -= b.GrowthPerDay / Cfg.MinutesPerDay * dt * 0.30 * p.TraitFatLoss;
                     double floor = b.TargetWeight * 0.16;
                     if (p.Weight < floor) p.Weight = floor;
                 }
@@ -946,6 +1338,7 @@ namespace PigTycoon
                     }
                     if (deaths == null) deaths = new List<Pig>();
                     deaths.Add(p);
+                    if (p.PregnantDaysLeft > 0) AddLog("怀胎的「" + p.Name + "」倒下了，这一胎没能保住");
                     continue;
                 }
 
@@ -956,6 +1349,8 @@ namespace PigTycoon
                     if (p.Hunger < 30) pDay += 0.012;
                     pDay -= Clinic * 0.004;
                     if (p.VaxDaysLeft > 0) pDay *= 0.35;
+                    // 性格与体质基因：结实的扛病，急躁的爱闹毛病
+                    pDay *= p.TraitSick * (2.0 - p.BodyGene);
                     if (pDay < 0.002) pDay = 0.002;
                     // 概率按天给，步长只有几分钟，这里按 dt 折算成这一步的概率
                     double pStep = pDay * (dt / Cfg.MinutesPerDay);
@@ -978,8 +1373,35 @@ namespace PigTycoon
                         for (int k = 0; k < n; k++)
                         {
                             if (Pigs.Count + births.Count >= Capacity) break;
-                            Pig baby = Pig.Create(NextId, RagBabyBreed(p.Breed), Rnd, true);
+                            string kidBreed = RagBabyBreed(p.Breed);
+                            Pig baby = Pig.Create(NextId, kidBreed, Rnd, true);
                             NextId++;
+                            // 先记下妈：不管爹找不找得到，血脉都不能是空的
+                            baby.ParentId = p.Id;
+                            // 血脉：她认定的那头公猪就是父亲（哪怕已经不在栏里），孩子的底子往父母身上靠，再带一点自己的运气
+                            Pig sire = null;
+                            for (int s = 0; s < Pigs.Count; s++) if (p.PartnerId > 0 && Pigs[s].Id == p.PartnerId) { sire = Pigs[s]; break; }
+                            if (sire == null && p.PartnerId > 0)
+                            {
+                                // 爹可能已经被卖掉/偷走了：这时靠配种时留存的父系基因造一头「影子公猪」，
+                                // 血脉和基因都不该因为一头猪离栏而凭空消失
+                                double sg, sb, sm;
+                                TakeSire(p.PartnerId, out sg, out sb, out sm);
+                                Pig ghost = Pig.Create(0, p.Breed, Rnd, false);
+                                string savedName;
+                                ghost.Name = SireNames.TryGetValue(p.PartnerId, out savedName) ? savedName : "上任公猪";
+                                ghost.GrowthGene = sg; ghost.BodyGene = sb; ghost.MeatGene = sm;
+                                ghost.Id = p.PartnerId;
+                                ghost.Male = true;
+                                sire = ghost;
+                            }
+                            if (sire == null)
+                                for (int s = 0; s < Pigs.Count; s++)
+                                    if (Pigs[s].Id != p.Id && Pigs[s].Male && Pigs[s].IsBoarReady && (sire == null || Pigs[s].Id < sire.Id)) sire = Pigs[s];
+                            Inherit(baby, sire, p);
+                            LastNursery.Add("「" + baby.Name + "」" + kidBreed + "，母亲「" + p.Name + "」");
+                            if (LastNursery.Count > 6) LastNursery.RemoveAt(0);
+                            p.Log("产下 " + baby.Name + "（潜力 " + baby.StarText + "）");
                             births.Add(baby);
                             TotalBorn++;
                         }
@@ -997,13 +1419,18 @@ namespace PigTycoon
                 }
             }
 
+            // 猪崽下地要等「这一天」走完；卡在手上就先记账，翻完卡再落栏
+            // 一有猪崽就先落栏：翻卡的时候猪崽也要在栏里，否则玩家看着空栏干等一天
             if (births != null)
             {
-                for (int i = 0; i < births.Count; i++) Pigs.Add(births[i]);
                 dayBorn += births.Count;
                 AddLog("母猪产仔，新增 " + births.Count + " 头小猪崽");
+                for (int i = 0; i < births.Count; i++) Pigs.Add(births[i]);
                 CheckAchievements();
             }
+
+            // 卡在手上就等于全场等着：日子不往下走，脏圈和冷库损耗也一起停
+            if (PendingCard != null) return;
 
             // 清粪机没升级时，人手每天能维持基本卫生；升级后才是净收益
             // 人手每天能维持一段基本卫生，超过自动照看上限就得靠清粪机
@@ -1015,10 +1442,73 @@ namespace PigTycoon
             if (Cleanliness > 100) Cleanliness = 100;
             if (Cleanliness < 0) Cleanliness = 0;
 
-            if (dayAfter != dayBefore)
+            // 冷库不是保险箱：机器一天不停在转，白条也在慢慢走味
+            if (ColdKg > 0) ColdKg -= Cfg.ColdRot / Cfg.MinutesPerDay * dt;
+            if (ColdKg < 0) ColdKg = 0;
+
+            if (dayAfter != dayBefore) NewDay();
+        }
+
+        // 后代基因 = 父母均值 + ±0.05 的扰动，向中间回归，不会一代比一代疯涨
+        private void Inherit(Pig child, Pig sire, Pig dam)
+        {
+            bool kin = IsInbred(sire, dam);
+            double noise = kin ? 0.11 : 0.05;
+            child.GrowthGene = Mix(sire == null ? 1.0 : sire.GrowthGene, dam.GrowthGene, noise);
+            child.BodyGene = Mix(sire == null ? 1.0 : sire.BodyGene, dam.BodyGene, noise);
+            child.MeatGene = Mix(sire == null ? 1.0 : sire.MeatGene, dam.MeatGene, noise);
+            if (kin) { child.GrowthGene *= 0.93; child.BodyGene *= 0.93; }
+            child.Personality = Rnd.Next(100) < 50 && sire != null ? sire.Personality : dam.Personality;
+            child.Name = (sire == null ? child.Name : sire.Name.Substring(0, 1)) + dam.Name.Substring(dam.Name.Length - 1);
+            child.ParentId = dam.Id;
+            if (sire != null)
             {
-                NewDay();
+                child.SireId = sire.Id;
+                if (sire.Id > 0) KeepSire(sire);
+                child.HealthLog.Add("父亲 " + sire.Name + "，母亲 " + dam.Name);
+                dam.Log("与 " + sire.Name + " 生了 " + child.Name);
+                sire.Log("与 " + dam.Name + " 生了 " + child.Name);
             }
+            else child.HealthLog.Add("母亲 " + dam.Name + "，父系不详");
+        }
+
+        // 配过种的公猪记下基因：猪离栏（卖掉、被偷）之后，母猪肚子里这一胎照样认得它的爹
+        public Dictionary<int, double[]> SireGenes = new Dictionary<int, double[]>();
+        public Dictionary<int, string> SireNames = new Dictionary<int, string>();
+
+        public void KeepSire(Pig boar)
+        {
+            if (boar == null || boar.Id <= 0) return;
+            SireGenes[boar.Id] = new double[] { boar.GrowthGene, boar.BodyGene, boar.MeatGene };
+            if (!string.IsNullOrEmpty(boar.Name)) SireNames[boar.Id] = boar.Name;
+            if (SireGenes.Count > 64) SireGenes.Clear();   // 老账本别无限长，清掉重来最省事
+        }
+
+        public void TakeSire(int id, out double g, out double b, out double m)
+        {
+            double[] v;
+            if (id > 0 && SireGenes.TryGetValue(id, out v) && v != null && v.Length >= 3) { g = v[0]; b = v[1]; m = v[2]; }
+            else { g = 1.0; b = 1.0; m = 1.0; }
+        }
+
+        private double Mix(double a, double b, double jitter)
+        {
+            double v = (a + b) / 2.0 + (Rnd.NextDouble() - 0.5) * jitter * 2.0;
+            if (v < 0.85) v = 0.85;
+            if (v > 1.15) v = 1.15;
+            return v;
+        }
+
+        // 近亲：同一个父亲或同一头母猪生的，再配上就往下掉
+        public bool IsInbred(Pig boar, Pig sow)
+        {
+            if (boar == null || sow == null) return false;
+            if (boar.Id == sow.Id) return true;
+            if (boar.SireId == sow.Id || boar.ParentId == sow.Id) return true;             // 母猪是公猪的爹妈
+            if (sow.SireId == boar.Id || sow.ParentId == boar.Id) return true;             // 公猪是母猪的爹妈
+            if (boar.SireId > 0 && boar.SireId == sow.SireId) return true;                 // 同父
+            if (sow.ParentId > 0 && sow.ParentId == boar.ParentId) return true;            // 同母
+            return false;
         }
 
         // ---- 配种：玩家手动指定公猪与母猪，成功率和成本都是确定性的 ----
@@ -1056,7 +1546,13 @@ namespace PigTycoon
 
             Pay(cost);
             sow.PregnantDaysLeft = 6.0;
-            AddLog("【配种】「" + boar.Name + "」×「" + sow.Name + "」，6 天后产仔（花费 " + Cfg.Money(cost) + "）");
+            sow.PartnerId = boar.Id;
+            KeepSire(boar);
+            boar.Log("被拉去配种，对方 " + sow.Name);
+            sow.Log("与 " + boar.Name + " 配上了");
+            // 近亲不再一刀切：血缘太近也配得成，但后代底子会往下掉
+            string warn = IsInbred(boar, sow) ? "（近亲，后代容易退化）" : "";
+            AddLog("【配种】「" + boar.Name + "」×「" + sow.Name + "」" + warn + "，6 天后产仔（花费 " + Cfg.Money(cost) + "）");
             Unlock("breed1");
             CheckAchievements();
             return null;
@@ -1146,7 +1642,11 @@ namespace PigTycoon
                 if (o.DaysLeft == 1) OfferDrift *= (1.0 - Cfg.MagDip);
             }
 
+            RefreshEligible();
+
             if (StormDaysLeft > 0) return;
+            if (LockdownDaysLeft > 0) return;
+            if (Pigs.Count <= 0) return;
             if (Offers.Count >= Cfg.MaxOffers) return;
             if (Rnd.NextDouble() > Cfg.OfferChance) return;
             AddOffer();
@@ -1175,6 +1675,9 @@ namespace PigTycoon
             if (pick == null) pick = Cfg.OfferTypes[0];
 
             Offer o = new Offer(pick);
+            o.Eligible = 0;
+            for (int i = 0; i < Pigs.Count; i++) if (o.Accepts(Pigs[i])) o.Eligible++;
+            if (o.Eligible <= 0) return null;
             o.MaxDays = pick.MinDays + Rnd.Next(pick.MaxDays - pick.MinDays + 1);
             o.DaysLeft = o.MaxDays;
             o.MinCount = pick.MinCount;
@@ -1200,6 +1703,7 @@ namespace PigTycoon
                 return;
             }
             if (StormDaysLeft > 0) return;
+            if (LockdownDaysLeft > 0) return;
             if (Rnd.Next(100) >= Cfg.PurchaseChance) return;
 
             PurchaseType[] all = Cfg.PurchaseTypes;
@@ -1221,7 +1725,7 @@ namespace PigTycoon
 
         private void NewDay()
         {
-            double upkeep = (2.0 + Cfg.UpkeepPerPig * Pigs.Count) * StageUpkeepMul;
+            double upkeep = (2.0 + Cfg.UpkeepPerPig * Pigs.Count) * StageUpkeepMul * Farm.UpkeepMul;
             if (upkeep > Money) upkeep = Money;
             Pay(upkeep);
 
@@ -1237,16 +1741,28 @@ namespace PigTycoon
                 if (StormDaysLeft <= 0) AddLog("【天气】雪停了，路通了，收猪的车和料车都能进村了");
             }
 
+            if (!Settled)
+            {
+                SettleDays += 1;
+                if (SettleDays >= Cfg.MoveSettleDays)
+                {
+                    Settled = true;
+                    AddLog("【选址】" + Farm.Name + "这地方算是熟人了，猪价回到正常水平");
+                }
+            }
+
+            WalkManure();
+            WalkContract();
             WalkMarket();
             WalkFeed();
             WalkOffers();
             WalkPurchase();
-
-            if (OutbreakDaysLeft > 0)
+            WalkDisease();
+            WalkCoverup();
+            if (LockdownDaysLeft > 0)
             {
-                OutbreakDaysLeft--;
-                SpreadOutbreak();
-                if (OutbreakDaysLeft <= 0) AddLog("【疫情】这一轮疫情终于压下去了，猪场恢复正常");
+                LockdownDaysLeft--;
+                if (LockdownDaysLeft <= 0) AddLog("【防疫】解封了，收猪的车又能进村了");
             }
 
             if (EventDaysLeft > 0)
@@ -1256,7 +1772,18 @@ namespace PigTycoon
             }
             else
             {
-                if (OutbreakDaysLeft <= 0 && Rnd.NextDouble() < 0.6) TriggerEvent();
+                if (DiseaseDaysLeft <= 0 && Rnd.NextDouble() < 0.6) TriggerEvent();
+            }
+
+            // 事件卡：跟行情波动不是一回事，是有人递了张纸过来，要你当场挑一个
+            if (PendingCard == null && DiseaseDaysLeft <= 0 && EventDaysLeft <= 0
+                && CardChance > 0 && Rnd.NextDouble() < CardChance)
+            {
+                if (DrawCard()) AddLog("【事件】" + PendingCard.Title + "，得做个决定了");
+            }
+            else if (PendingCard == null)
+            {
+                CardChance = Math.Min(CardChance + 0.06, 1.0);
             }
 
             if (HasMatureBoar())
@@ -1272,6 +1799,163 @@ namespace PigTycoon
                 }
             }
 
+            CheckAchievements();
+        }
+
+        // 代养订单按天结：付今天这份钱，然后倒计时，到期就续下一期
+        // ---- 事件卡 ----
+        // 每天出卡的概率：出了卡就降下来，连续空转就慢慢涨回去，免得几十天不见一张
+        public double CardChance = 0.12;
+
+        // 卡在手上时游戏是停住的：天数不往前走，猪也不长，等你把这一张翻完
+        public bool Paused { get { return PendingCard != null; } }
+
+        public bool CardWaiting { get { return PendingCard != null; } }
+
+        // 出卡：条件够（声誉/存栏）且最近没翻过，先只写进 PendingCard，等玩家做决定
+        private bool DrawCard()
+        {
+            EventCard[] all = Cfg.Cards;
+            int total = 0;
+            for (int i = 0; i < all.Length; i++) total += all[i].Weight;
+            if (total <= 0) return false;
+            int roll = Rnd.Next(total);
+            EventCard pick = null;
+            for (int i = 0; i < all.Length; i++)
+            {
+                roll -= all[i].Weight;
+                if (roll < 0) { pick = all[i]; break; }
+            }
+            if (pick == null) return false;
+            if (Reputation < pick.RepMin) return false;
+            if (Pigs.Count < pick.PigsMin) return false;
+            if (CardsDrawn.Contains(pick.Id)) return false;
+            PendingCard = pick;
+            CardChance = 0.06;
+            return true;
+        }
+
+        // 调试/探针用：直接把某一张卡挂到手上（不掷骰子，不管门槛）
+        public void ChooseCard(string id)
+        {
+            EventCard c = Cfg.GetCard(id);
+            if (c != null) PendingCard = c;
+        }
+
+        public EventChoice Choice(int index)
+        {
+            if (PendingCard == null) return null;
+            if (index < 0 || index >= PendingCard.Choices.Length) return null;
+            return PendingCard.Choices[index];
+        }
+
+        // 这个选项实际要花多少钱（正数为花出去）
+        public double ChoiceCost(EventChoice c)
+        {
+            if (c == null || c.Money >= 0) return 0;
+            double pay = -c.Money;
+            if (pay > Money) pay = Money;
+            return pay;
+        }
+
+        // 这个选项最多能进多少钱（按存栏价值折算，随行就市）
+        public double ChoiceGain(EventChoice c)
+        {
+            if (c == null || c.Money <= 0) return 0;
+            double baseV = 0;
+            for (int i = 0; i < Pigs.Count; i++) baseV += Pigs[i].Info.PigletPrice;
+            return baseV * c.Money;
+        }
+
+        // 结算玩家挑的那一项：钱、声誉、行情、期限，一次性定下来
+        public void ResolveCard(int index)
+        {
+            EventCard card = PendingCard;
+            EventChoice c = Choice(index);
+            if (card == null || c == null) return;
+            PendingCard = null;
+
+            CardsSeen++;
+            if (!CardsDrawn.Contains(card.Id)) CardsDrawn.Add(card.Id);
+
+            double gain = ChoiceGain(c);
+            if (gain > 0) Earn(gain);
+            double cost = ChoiceCost(c);
+            if (cost > 0) Pay(cost);
+            Reputation += c.Rep;
+            if (Reputation < 0) Reputation = 0;
+
+            if (c.MarketMul != 1.0) MarketPrice = Clamp(MarketPrice * c.MarketMul, Cfg.MarketMin, Cfg.MarketMax);
+            if (c.MeatMul != 1.0 || c.PigletMul != 1.0)
+            {
+                EndEvent();
+                MeatMul = c.MeatMul;
+                PigletMul = c.PigletMul;
+                EventDaysLeft = c.EventDays;
+                if (EventDaysLeft < 1) EventDaysLeft = 1;
+            }
+            if (c.Clean != 0) Cleanliness = Math.Max(0, Math.Min(100, Cleanliness + c.Clean));
+            if (c.Vaccine > 0) Vaccine += c.Vaccine;
+            if (c.Epidemic != null) StartEpidemic(c.Epidemic);
+
+            AddLog("【事件】" + card.Title + "：" + c.Label);
+            if (!string.IsNullOrEmpty(c.Result)) AddLog("　　" + c.Result);
+            CheckAchievements();
+        }
+
+        // 离线跑回来的第二天如果有人递卡，就替玩家选「最稳」的那一项，不然游戏会卡住等人
+        public void AutoResolveCard()
+        {
+            if (PendingCard == null) return;
+            int pick = 0;
+            double best = double.MinValue;
+            for (int i = 0; i < PendingCard.Choices.Length; i++)
+            {
+                EventChoice c = PendingCard.Choices[i];
+                double v = c.Rep * 10 + (c.Money > 0 ? c.Money * 0.3 : c.Money * 0.05);
+                if (v > best) { best = v; pick = i; }
+            }
+            ResolveCard(pick);
+        }
+
+        private void WalkContract()
+        {
+            if (!Contracted) return;
+            double pay = ContractDaily;
+            if (pay > 0)
+            {
+                Earn(pay);
+                TotalEarned += pay;
+                ContractPaid += pay;
+            }
+            ContractDaysLeft--;
+            if (ContractDaysLeft > 0) return;
+
+            int taken = 0;
+            for (int i = Pigs.Count - 1; i >= 0; i--)
+            {
+                Pig p = Pigs[i];
+                if (!p.Reserved) continue;
+                p.Reserved = false;
+                if (p.IsMature) { Pigs.Remove(p); taken++; }
+            }
+            ContractPigs.Clear();
+            ContractDone++;
+            Reputation += 3;
+            if (Pigs.Count > 0 && Reputation >= Cfg.ContractRepMin)
+            {
+                ContractDaysLeft = Cfg.ContractDays;
+                for (int i = 0; i < Pigs.Count; i++)
+                {
+                    Pigs[i].Reserved = true;
+                    ContractPigs.Add(Pigs[i].Id);
+                }
+                AddLog("【生意】代养交猪 " + taken + " 头，合同续上下一期，栏里 " + ContractPigs.Count + " 头继续替集团养");
+            }
+            else
+            {
+                AddLog("【生意】代养合同到期结清，集团把 " + taken + " 头达标猪拉走了");
+            }
             CheckAchievements();
         }
 
@@ -1406,12 +2090,17 @@ namespace PigTycoon
             EventDaysLeft = 0;
         }
 
-        // 疫情不是一天拍死，而是连着几天在栏里扩散：兽医站和清洁度决定扩散速度
+        // 疫情不是一天拍死，而是连着几天在栏里扩散。
+        // 现实里决定扩散快慢的就这几件事：清洁度、兽医站、隔离、封场、消毒药够不够。
         private void SpreadOutbreak()
         {
             double baseP = 0.12 + (100.0 - Cleanliness) / 100.0 * 0.12;
             double guard = 1.0 - Clinic * 0.15;
             if (guard < 0.35) guard = 0.35;
+            if (BioIsolate) guard *= 0.65;
+            if (BioLockdown) guard *= 0.45;
+            // 消毒药库存见底，猪场就是在裸奔
+            if (Disinfect > 0) { guard *= 0.60; Disinfect = Math.Max(0, Disinfect - 1.5); }
             double p = baseP * guard;
             int hit = 0;
             for (int i = 0; i < Pigs.Count; i++)
@@ -1427,6 +2116,373 @@ namespace PigTycoon
                 }
             }
             if (hit > 0) AddLog("【疫情】又有 " + hit + " 头猪被传染，防疫得跟上");
+
+            // 没有隔离栏的散户做法：病猪和健康猪还挤在一起，额外再传一轮
+            if (!BioIsolate && hit > 0)
+            {
+                int again = 0;
+                for (int i = 0; i < Pigs.Count; i++)
+                {
+                    Pig p2 = Pigs[i];
+                    if (p2.Sick || p2.VaxDaysLeft > 0) continue;
+                    if (Rnd.NextDouble() < p * 0.40) { p2.Sick = true; TotalSickEver++; again++; }
+                }
+                if (again > 0) AddLog("【疫情】没有隔离栏，病猪和好猪挨着，又倒下 " + again + " 头");
+            }
+        }
+
+        // ================= 环保：粪污、处理设施、抽检 =================
+
+        // 粪是天天在产的：存栏越多、设施越差，积得越快；没超能力时慢慢消纳掉
+        private void WalkManure()
+        {
+            double made = Pigs.Count * Cfg.ManurePerPig;
+            double cap = ManureCap * Cfg.ManurePerPig;
+            if (ManureLv > 0 && made <= cap)
+            {
+                // 装得下就当场消化掉，粪池只留一层底
+                Manure *= 0.5;
+                if (Manure < 1.0) Manure = 0;
+            }
+            else
+            {
+                double keep = cap * 0.5;
+                Manure += made - cap;
+                if (Manure < keep) Manure = keep;
+            }
+            if (Manure > 4000) Manure = 4000;
+
+            // 排污口脏了，圈里也跟着脏：粪越积，清洁度自然掉得越快
+            if (ManureOver > 0)
+            {
+                Cleanliness -= ManureOver * 0.8;
+                if (Cleanliness < 0) Cleanliness = 0;
+            }
+
+            if (StopDaysLeft > 0)
+            {
+                StopDaysLeft--;
+                if (StopDaysLeft <= 0) AddLog("【环保】整顿期满，复产了");
+            }
+
+            CheckDaysLeft--;
+            if (CheckDaysLeft > 0)
+            {
+                if (CheckDaysLeft == Cfg.ManureWarnDays && ManureOver > 0)
+                    AddLog("【环保】" + Cfg.ManureWarnDays + " 天后有人来抽查排污口，粪污现在处理不过来");
+                return;
+            }
+
+            CheckDaysLeft = Cfg.ManureCheckEvery;
+            RunInspection();
+        }
+
+        // 抽检：超标越多越容易被抓；没设施又满栏，等于天天在赌
+        private void RunInspection()
+        {
+            TotalChecks++;
+            double over = ManureOver;
+            if (over <= 0)
+            {
+                CleanInspections++;
+                Manure *= 0.8;
+                AddLog("【环保】抽检通过，排污口干净，记录在册");
+                CheckAchievements();
+                return;
+            }
+
+            double risk = over * Cfg.ManureRiskPerUnit - 0.1;
+            if (Cleanliness > 70) risk -= 0.1;
+            if (risk < 0.15) risk = 0.15;
+            if (risk > 0.95) risk = 0.95;
+
+            if (Rnd.NextDouble() >= risk)
+            {
+                CleanInspections++;
+                AddLog("【环保】抽检勉强过关，可粪污已经处理不过来了，再接一次就不一定了");
+                return;
+            }
+
+            double fine = Cfg.ManureFine + Pigs.Count * Cfg.ManureFinePerPig;
+            fine = Math.Round(fine * (1.0 + over) / 100.0) * 100.0;
+            if (fine > Money) fine = Money;
+            Pay(fine);
+            TotalFines++;
+            TotalFinePay += fine;
+            StopDaysLeft = Cfg.ManureStopDays;
+            Reputation -= 3;
+            if (Reputation < 0) Reputation = 0;
+            Manure *= 0.35;
+            AddLog("【环保】排污口被查，罚 " + Cfg.Money(fine) + "，停产整顿 " + Cfg.ManureStopDays + " 天，声誉受了影响");
+        }
+
+        // 停产整顿期间不许卖猪：猪在圈里照吃，钱进不来
+        public string MovePen
+        {
+            get
+            {
+                if (Stopped) return "环保整顿还剩 " + StopDaysLeft + " 天，猪卖不出去";
+                return null;
+            }
+        }
+
+        // 疫情爆发：先抽一个病种，再按防疫水平决定第一波倒几头
+        public void StartEpidemic(string reason)
+        {
+            if (Pigs.Count == 0) { DiseaseId = ""; DiseaseDaysLeft = 0; DiseaseTotalDays = 0; return; }
+            DiseaseType d = Cfg.Diseases[Rnd.Next(Cfg.Diseases.Length)];
+            DiseaseId = d.Id;
+            DiseaseTotalDays = 3 + Rnd.Next(4);
+            DiseaseDaysLeft = DiseaseTotalDays;
+
+            // 防疫做得好的场子，只倒一两头；裸奔的场子一倒一片
+            double shield = 0.35;
+            if (BioIsolate) shield *= 0.7;
+            if (BioLockdown) shield *= 0.6;
+            if (Disinfect > 0) shield *= 0.65;
+            if (Suit > 0) shield *= 0.85;
+            // 选址带来的病风险：山区潮湿、城郊过路车多，防护墙就得薄一层
+            shield /= Farm.DiseaseMul;
+            int hit = 0;
+            for (int i = 0; i < Pigs.Count; i++)
+            {
+                Pig p = Pigs[i];
+                if (p.VaxDaysLeft > 0) continue;
+                double pr = (0.25 + (100.0 - p.Health) / 400.0) * shield * 3.0;
+                // 卡还在手上等人做决定时，别让一场疫情先把人掏空
+                if (p.IsMature) pr *= 0.5;
+                if (Rnd.NextDouble() < pr) { p.Sick = true; TotalSickEver++; hit++; }
+            }
+            if (hit == 0)
+            {
+                // 疫苗筑起的墙挡住了第一波，但这病没走——病种已经落地，就看免疫期撑不撑得住
+                AddLog("【防疫】打过疫苗的猪挡住了第一波" + d.Name + "，可这病还在场里没走");
+                return;
+            }
+
+            AddLog("【疫情】" + d.Name + "！" + reason + "，本场 " + hit + " 头发病，预计拖 " + DiseaseDaysLeft + " 天");
+            AddLog("【防疫】赶紧决定：上报防疫部门（按比例扑杀 + 补偿），还是自己用药压着（赌不被查到）");
+        }
+
+        // ================= 防疫：物资、设施、上报 / 压栏 =================
+
+        public DiseaseType Disease { get { return Cfg.GetDisease(DiseaseId); } }
+        public bool HasDisease { get { return Disease != null; } }
+
+        public double SupplyCount(string id)
+        {
+            if (id == "disinfect") return Disinfect;
+            if (id == "vaccine") return Vaccine;
+            if (id == "suit") return Suit;
+            if (id == "test") return TestKit;
+            return 0;
+        }
+
+        public void AddSupply(string id, double n)
+        {
+            if (id == "disinfect") Disinfect += n;
+            else if (id == "vaccine") Vaccine += n;
+            else if (id == "suit") Suit += n;
+            else if (id == "test") TestKit += n;
+        }
+
+        // 买一份物资：单价 × 一份的数量
+        public string BuySupply(string id)
+        {
+            SupplyType s = Cfg.GetSupply(id);
+            if (s == null) return "没有这种物资";
+            double cost = s.Price * s.PackSize;
+            if (Money < cost) return "买" + s.Name + "要 " + Cfg.Money(cost) + "，钱不够";
+            Pay(cost);
+            AddSupply(id, s.PackSize);
+            AddLog("【防疫】买了 " + s.PackSize.ToString("0") + " 份" + s.Name + "，花了 " + Cfg.Money(cost));
+            return null;
+        }
+
+        public string BuyBioFacility(int kind)
+        {
+            double cost = kind == 1 ? Cfg.BioIsolatePrice : Cfg.BioLockdownPrice;
+            string name = kind == 1 ? "隔离栏" : "封场围栏";
+            if (kind == 1 && BioIsolate) return "已经有隔离栏了";
+            if (kind == 2 && BioLockdown) return "已经建有封场围栏";
+            if (Money < cost) return "建" + name + "要 " + Cfg.Money(cost) + "，钱不够";
+            Pay(cost);
+            if (kind == 1) BioIsolate = true; else BioLockdown = true;
+            AddLog("【防疫】" + name + "建好了，疫病扩散会明显慢下来");
+            return null;
+        }
+
+        // 消毒：消耗消毒药，换来清洁度回升与几天的感染率下降
+        public string DisinfectFarm()
+        {
+            if (Disinfect < 4) return "消毒药不够了（要 4 公斤），先去防疫物资买";
+            if (Pigs.Count == 0) return "栏里还没有猪";
+            Disinfect -= 4;
+            Cleanliness += 25;
+            if (Cleanliness > 100) Cleanliness = 100;
+            for (int i = 0; i < Pigs.Count; i++)
+            {
+                if (!Pigs[i].Sick && Pigs[i].Health < 100) Pigs[i].Health += 4;
+            }
+            AddLog("【防疫】全场带猪消毒，用了 4 公斤消毒药，清洁度回到 " + Cleanliness.ToString("0") + "%");
+            return null;
+        }
+
+        // 打疫苗：用库存里的疫苗，而不是凭空花钱
+        public string VaccinateAll()
+        {
+            if (Pigs.Count == 0) return "栏里还没有猪";
+            if (Vaccine < Pigs.Count) return "疫苗不够：还差 " + (Pigs.Count - (int)Vaccine) + " 支";
+            Vaccine -= Pigs.Count;
+            for (int i = 0; i < Pigs.Count; i++) Pigs[i].VaxDaysLeft = VaxDays;
+            AddLog("【防疫】全场免疫，" + Pigs.Count + " 头猪打了疫苗，" + VaxDays.ToString("0") + " 天内不易感染");
+            return null;
+        }
+
+        // 封场：停止一切外来车辆与人进出，扩散骤降，但这几天没人收猪
+        public string Lockdown()
+        {
+            if (LockdownDaysLeft > 0) return "已经在封场了（还剩 " + LockdownDaysLeft + " 天）";
+            if (!BioLockdown) return "还没建封场围栏（设施里可以建）";
+            if (Suit < 4) return "隔离服不够（要 4 套），封场期间进出都得穿";
+            Suit -= 4;
+            LockdownDaysLeft = 5;
+            StampEpidemic();
+            AddLog("【防疫】封场 5 天：外来车人一律不进，收猪的也别来了");
+            return null;
+        }
+
+        // 发现第一头病猪时，留下一天让你决定：上报还是自己处理
+        private void StampEpidemic()
+        {
+            if (DiseaseDaysLeft <= 0) DiseaseDaysLeft = 1;
+        }
+
+        // 上报防疫部门：按比例扑杀 + 拿补偿，声誉掉一截但干净了断
+        public string ReportToAuthority()
+        {
+            DiseaseType d = Disease;
+            if (d == null) return "现在没有疫情需要上报";
+            List<Pig> hit = new List<Pig>();
+            for (int i = 0; i < Pigs.Count; i++) if (Pigs[i].Sick) hit.Add(Pigs[i]);
+
+            // 一类疫病按比例扑杀：除了病猪，同栏的也要处理掉一部分
+            double rate = d.Id == "asf" ? 1.0 : (d.Id == "fmd" ? 0.5 : 0.35);
+            List<Pig> cull = new List<Pig>();
+            for (int i = 0; i < hit.Count; i++) cull.Add(hit[i]);
+            int extra = (int)((Pigs.Count - hit.Count) * rate * 0.4);
+            for (int i = 0; i < Pigs.Count && extra > 0; i++)
+            {
+                Pig p = Pigs[i];
+                if (p.Sick) continue;
+                cull.Add(p);
+                extra--;
+            }
+
+            double pay = cull.Count * d.PayPerPig;
+            for (int i = 0; i < cull.Count; i++) Pigs.Remove(cull[i]);
+            Earn(pay);
+            TotalCullPay += pay;
+            CulledCount += cull.Count;
+            ReportedCount++;
+            Reputation -= Cfg.ReportRepLoss;
+            if (Reputation < 0) Reputation = 0;
+
+            DiseaseId = "";
+            DiseaseDaysLeft = 0;
+            DiseaseTotalDays = 0;
+            CoverupDaysLeft = 0;
+            Cleanliness += 20;
+            if (Cleanliness > 100) Cleanliness = 100;
+
+            AddLog("【防疫】上报防疫部门，扑杀 " + cull.Count + " 头，补偿 " + Cfg.Money(pay) + "，声誉 -" + Cfg.ReportRepLoss.ToString("0"));
+            CheckAchievements();
+            return null;
+        }
+
+        // 自己处理：不报，用药压着，赌它传不开也赌没人查
+        public string HandleInHouse()
+        {
+            DiseaseType d = Disease;
+            if (d == null) return "现在没有疫情";
+            if (Disinfect < 6) return "消毒药不够（要 6 公斤），自己处理首先得能消毒";
+            Disinfect -= 6;
+            CoverupDaysLeft = Cfg.CoverupDays;
+            DiseaseId = "";
+            DiseaseDaysLeft = 0;
+            DiseaseTotalDays = 0;
+            AddLog("【防疫】疫情没上报，自己用药压着——这 4 天最好别让人看出异常");
+            return null;
+        }
+
+        // 每天都可能被检疫人员查到：查到了就是罚款 + 声誉，猪照样得处理
+        private void WalkCoverup()
+        {
+            if (CoverupDaysLeft <= 0) return;
+            double risk = Cfg.CoverupRisk;
+            if (Reputation > 30) risk += 0.10;   // 名声越大越招人盯
+            bool lastDay = CoverupDaysLeft - 1 <= 0;
+            if (Rnd.NextDouble() < risk)
+            {
+                double value = 0;
+                for (int i = 0; i < Pigs.Count; i++) value += SellValue(Pigs[i]);
+                double fine = Math.Max(1500.0, value * Cfg.CoverupFineMin);
+                if (fine > Money) fine = Money;
+                Pay(fine);
+                TotalFine += fine;
+                CoverupCaught++;
+                Reputation -= 18;
+                if (Reputation < 0) Reputation = 0;
+                // 被抓之后照样扑杀
+                int cut = 0;
+                for (int i = Pigs.Count - 1; i >= 0; i--)
+                {
+                    if (Pigs[i].Sick) { Pigs.RemoveAt(i); cut++; }
+                }
+                AddLog("【防疫】检疫人员突击抽查，查到瞒报，罚款 " + Cfg.Money(fine) + "，扑杀 " + cut + " 头，声誉 -18");
+            }
+
+            CoverupDaysLeft -= 1;
+            if (CoverupDaysLeft <= 0)
+            {
+                if (!lastDay) AddLog("【防疫】这波压过去了，没被查到");
+                CoverupDaysLeft = 0;
+            }
+        }
+
+        // 病毒在栏里走一天：扩散 + 掉膘 + 病死
+        private void WalkDisease()
+        {
+            DiseaseType d = Disease;
+            if (d == null) return;
+            DiseaseDaysLeft--;
+            SpreadOutbreak();
+
+            int died = 0;
+            for (int i = Pigs.Count - 1; i >= 0; i--)
+            {
+                Pig p = Pigs[i];
+                if (!p.Sick) continue;
+                p.Health -= d.Lethal * 18.0;
+                p.Weight -= p.Info.TargetWeight * 0.02;
+                if (p.Health <= 0 || (Rnd.NextDouble() < d.KillRate * 0.25))
+                {
+                    Pigs.RemoveAt(i);
+                    died++;
+                    TotalDied++;
+                }
+            }
+            if (died > 0) AddLog("【疫情】" + d.Name + " 又收走了 " + died + " 头猪");
+
+            if (DiseaseDaysLeft <= 0)
+            {
+                DiseaseId = "";
+                DiseaseTotalDays = 0;
+                Cleanliness -= 15;
+                if (Cleanliness < 0) Cleanliness = 0;
+                AddLog("【疫情】" + d.Name + " 这一轮过去了，猪圈得彻底消一遍毒");
+                CheckAchievements();
+            }
         }
 
         private void TriggerEvent()
@@ -1487,21 +2543,11 @@ namespace PigTycoon
             }
             else if (roll < 58)
             {
+                // 邻村爆疫情：本场被带毒的车、人、料袋带进来，落成一种具体的大病
                 EventKind = 0;
-                int hit = 0;
-                for (int i = 0; i < Pigs.Count; i++)
-                {
-                    if (!Pigs[i].Sick && Rnd.NextDouble() < 0.20)
-                    {
-                        Pigs[i].Sick = true;
-                        hit++;
-                        TotalSickEver++;
-                    }
-                }
-                OutbreakDaysLeft = 2 + Rnd.Next(3);
                 EventDaysLeft = 0;
                 EventName = "";
-                AddLog("【疫情】邻村爆出疫情，本场 " + hit + " 头猪出现症状，接下来几天还会扩散！");
+                StartEpidemic("邻村爆出疫情，带毒的车进了场");
             }
             else if (roll < 65)
             {
@@ -1575,23 +2621,11 @@ namespace PigTycoon
             }
             else
             {
-                // 突发疫病：来势比邻村那波更猛，健康底子差的猪先倒
+                // 突发疫病：来势更快，病种更凶
                 EventKind = 0;
                 EventDaysLeft = 0;
                 EventName = "";
-                int hit2 = 0;
-                for (int i = 0; i < Pigs.Count; i++)
-                {
-                    double pr = 0.30 + (100.0 - Pigs[i].Health) / 400.0;
-                    if (!Pigs[i].Sick && Pigs[i].VaxDaysLeft <= 0 && Rnd.NextDouble() < pr)
-                    {
-                        Pigs[i].Sick = true;
-                        hit2++;
-                        TotalSickEver++;
-                    }
-                }
-                OutbreakDaysLeft = 3 + Rnd.Next(3);
-                AddLog("【疫情】突发疫病，本场 " + hit2 + " 头猪倒下，打过疫苗的躲过一劫");
+                StartEpidemic("场里自己先出了问题");
             }
         }
 
@@ -1617,6 +2651,7 @@ namespace PigTycoon
 
             int logMark = Logs.Count;
             Advance(res.Minutes, true);
+            if (PendingCard != null) AutoResolveCard();
 
             res.MoneyAfter = Money;
             res.CleanAfter = Cleanliness;

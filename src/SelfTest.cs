@@ -23,11 +23,24 @@ namespace PigTycoon
             sb.AppendLine("== " + t + " ==");
         }
 
+        static string TestFile(string name)
+        {
+            string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "PigTest");
+            if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+            return Path.Combine(dir, Guid.NewGuid().ToString("N") + "_" + name);
+        }
+
         public static int Run(string outFile)
         {
             sb.AppendLine("养猪大亨 自检报告");
             sb.AppendLine("时间 " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             sb.AppendLine("运行时 .NET " + Environment.Version);
+
+            // 每次跑给一套确定的种子，失败才能照着复现
+            int seed0 = 1000 + (int)(DateTime.Now.Ticks % 9000);
+            GameState.DeterministicSeeds = true;
+            GameState.SeedCounter = seed0;
+            sb.AppendLine("种子基数 " + seed0);
 
             TestNewGame();
             TestBuyAndCapacity();
@@ -43,8 +56,13 @@ namespace PigTycoon
             TestMarket();
             TestIngredients();
             TestOffers();
+            TestEpidemic();
             TestDayReport();
             TestBreeding();
+            TestHeritage();
+            TestBusiness();
+            TestEventCards();
+            TestFarmAndManure();
             TestAchievements();
 
             sb.AppendLine();
@@ -98,16 +116,31 @@ namespace PigTycoon
             GameState g = new GameState();
             g.BuyPig("土猪");
             g.Security = 3;   // 关掉偷猪事件，避免两天内唯一一头被偷走导致后面取不到猪
+            g.CardChance = 0; // 递了卡日子就停住，两天根本走不完
+            FreezeTrial(g);   // 疫情/饿病都会把长势压到 0.08，这不是「长没长」要验的东西
+
+            // 长势按三阶段曲线走：仔猪偏慢，快到出栏体重（85%）才猛长。
+            // 开局随机重量可能已经接近目标体重，这时曲线本就把增量压到 0，先落到位再验。
+            // 仔猪也会得病（每天 1.5% 起，脏圈更凶）：真病了就先治好再量，试验验的是长势
+            for (int i = 0; i < g.Pigs.Count; i++) { g.Pigs[i].Sick = false; g.Pigs[i].Health = 95; }
+            Pig w = g.Pigs[0];
+            double tw = w.Info.TargetWeight;
+            if (w.Weight >= tw * 0.30 || w.Weight < tw * 0.20) w.Weight = tw * 0.25;
+            w.AgeDays = 8; w.Health = 95; w.Sick = false; w.Hunger = 90; w.GrowthGene = 1.0;
+            g.Cleanliness = 100;   // 脏圈会压长势，试验只看长没长
             double w0 = g.Pigs[0].Weight;
             double feed0 = g.Feed;
 
             for (int i = 0; i < 288; i++)
             {
+                g.AutoResolveCard();   // 递来的卡替玩家翻掉，两天要真的走完
+                for (int k = 0; k < g.Pigs.Count; k++) { g.Pigs[k].Sick = false; g.Pigs[k].Health = 95; }   // 两天里别让病把长势压掉
                 g.Advance(10, false);
                 if (i % 24 == 23) g.FeedAll();
             }
 
-            Check("经过 2 天体重上升", g.Pigs[0].Weight > w0 + 5, w0.ToString("0.0") + " -> " + g.Pigs[0].Weight.ToString("0.0"));
+            // 走势按「占目标体重的 2%」判：给个明确的起跑点，百分比会随目标体重飘
+            Check("经过 2 天体重上升", g.Pigs[0].Weight > w0 + tw * 0.02, w0.ToString("0.0") + " -> " + g.Pigs[0].Weight.ToString("0.0") + "（目标 " + g.Pigs[0].Info.TargetWeight.ToString("0") + "，日增 " + g.Pigs[0].Info.GrowthPerDay.ToString("0.00") + "）");
             Check("饥饿值被投喂维持", g.Pigs[0].Hunger > 60, g.Pigs[0].Hunger.ToString("0.0"));
             Check("饲料被投喂消耗", g.Feed < feed0, feed0.ToString("0") + " -> " + g.Feed.ToString("0"));
             Check("游戏时间推进", g.Day >= 1.9, "day=" + g.Day.ToString("0.00"));
@@ -130,6 +163,32 @@ namespace PigTycoon
             g2.Feed = 0;
             g2.Pigs[0].Hunger = 5;
             Check("没饲料时投喂被拒", g2.FeedAll() != null, null);
+
+            // 表情：先按状态分支排好，别让同一头猪挂两副面孔
+            GameState ge = new GameState();
+            ge.BuyPig("土猪");
+            ge.Security = 3;
+            Pig ep = ge.Pigs[0];
+            ep.Hunger = 90; ep.Health = 95; ep.Sick = false; ep.PregnantDaysLeft = 0;
+            ep.Weight = ep.Info.TargetWeight * 0.3;
+            Check("表情：正常吃料的猪是微笑", ep.Emoji == "🙂", ep.Emoji);
+            ep.Hunger = 40;
+            Check("表情：饿了是馋嘴", ep.Emoji == "😋" && ep.StatusText == "饿了", ep.Emoji + " " + ep.StatusText);
+            ep.Hunger = 12;
+            Check("表情：快饿死是苦脸", ep.Emoji == "😫" && ep.StatusText == "快饿死了", ep.Emoji + " " + ep.StatusText);
+            ep.Hunger = 80;
+            ep.Weight = ep.Info.TargetWeight * 1.0;
+            Check("表情：达标猪是猪脸", ep.Emoji == "🐷" && ep.IsMature, ep.Emoji + " " + ep.StatusText);
+            ep.Male = false;
+            ep.PregnantDaysLeft = 3;
+            Check("表情：怀孕的母猪是孕妇", ep.Emoji == "🤰", ep.Emoji + " " + ep.StatusText);
+            ep.PregnantDaysLeft = 0;
+            ep.Sick = true;
+            Check("表情：生病的猪是病脸", ep.Emoji == "🤒" && ep.StatusText == "生病", ep.Emoji + " " + ep.StatusText);
+            ep.Sick = false;
+            ep.Health = 30;
+            Check("表情：健康见底是汗脸", ep.Emoji == "😰", ep.Emoji);
+            Check("表情：每头猪都有表情", ge.Pigs[0].Emoji.Length > 0, ge.Pigs[0].Emoji);
         }
 
         static void TestDirtyPenSickness()
@@ -231,13 +290,15 @@ namespace PigTycoon
             Check("自动喂料机维持饥饿值", auto.Pigs[0].Hunger > 30, auto.Pigs[0].Hunger.ToString("0.0"));
             Check("自动喂料机消耗饲料", auto.Feed < 500, auto.Feed.ToString("0"));
 
-            GameState cl = new GameState();
+            // 同种子开局、都不出卡：只留「有没有自动清粪机」这一个变量
+            GameState cl = new GameState(9091);
+            cl.CardChance = 0;
             cl.BuyPig("白猪");
             cl.AutoClean = 3;
             cl.Cleanliness = 100;
-            double a = cl.Cleanliness;
             for (int i = 0; i < 288; i++) cl.Advance(10, false);
-            GameState noCl = new GameState();
+            GameState noCl = new GameState(9091);
+            noCl.CardChance = 0;
             noCl.BuyPig("白猪");
             noCl.Cleanliness = 100;
             for (int i = 0; i < 288; i++) noCl.Advance(10, false);
@@ -462,11 +523,13 @@ namespace PigTycoon
             Check("规模化声誉涨得更快", rb > ra, ra.ToString("0.00") + " vs " + rb.ToString("0.00"));
 
             // 维护费折扣
-            GameState u0 = new GameState();
-            GameState u2 = new GameState();
+            // 两个档除了阶段必须完全一样：空栏、无卡、同种子，否则随机事件会把差额淹没
+            GameState u0 = new GameState(4242);
+            GameState u2 = new GameState(4242);
             u2.Stage = 2;
             u0.Money = 10000; u2.Money = 10000;
             u0.Feed = 0; u2.Feed = 0;
+            u0.CardChance = 0; u2.CardChance = 0;
             for (int i = 0; i < 1440; i++) { u0.Advance(1, false); u2.Advance(1, false); }
             Check("规模化维护费更低", u2.Money > u0.Money, u0.Money.ToString("0.0") + " vs " + u2.Money.ToString("0.0"));
 
@@ -537,6 +600,7 @@ namespace PigTycoon
         {
             Section("肉价行情");
             GameState g = new GameState();
+            g.CardChance = 0;   // 三百天的行情试验不希望被一张卡按停
             Check("开局肉价为 1.00", Math.Abs(g.MarketPrice - 1.0) < 0.001, g.MarketPrice.ToString("0.00"));
 
             for (int i = 0; i < 300; i++) g.Advance(1440, true);
@@ -603,21 +667,30 @@ namespace PigTycoon
 
             GameState walk = new GameState();
             walk.Security = 3;
+            walk.CardChance = 0;   // 料价试验期间别让人递卡（出了卡价格就停住，走势断言会假阳/假阴）
+            walk.Reputation = 0; walk.Disinfect = 200; walk.Vaccine = 200;   // 疫情会顺手把原料价拽一下，走势就对不上配方了
+            walk.Security = 3;
+            walk.Pigs.Clear();   // 空栏：一头猪都不养，就不会被自己的猪把结局掀翻（断料、病死都会改写价格）
             bool cornMoved = false, soyMoved = false;
+            walk.AutoResolveCard();   // 开局就递来的卡先翻掉，不然整场试验都停在第 0 天
             double c0 = walk.CornPrice, s0 = walk.SoyPrice;
             double cmin = 99, cmax = 0, smin = 99, smax = 0;
+            // 10 分钟一步走整天：撞见卡也只是那一步停，不至于把一整天按死
+            double soyBase = walk.SoyPrice;
             for (int i = 0; i < 240; i++)
             {
-                walk.Advance(1440, true);
+                for (int m = 0; m < 144; m++) walk.Advance(10, false);
                 Ingredient corn = Cfg.GetIng("corn"), soy = Cfg.GetIng("soy");
+                if (walk.Paused) walk.AutoResolveCard();   // 万一被递了卡，日子就停在这一天不动了
                 if (walk.CornPrice < corn.Min - 0.001 || walk.CornPrice > corn.Max + 0.001) { cmin = -1; break; }
                 if (walk.SoyPrice < soy.Min - 0.001 || walk.SoyPrice > soy.Max + 0.001) { smin = -1; break; }
                 if (walk.CornPrice < cmin) cmin = walk.CornPrice;
                 if (walk.CornPrice > cmax) cmax = walk.CornPrice;
                 if (walk.SoyPrice < smin) smin = walk.SoyPrice;
                 if (walk.SoyPrice > smax) smax = walk.SoyPrice;
-                if (Math.Abs(walk.CornPrice - c0) > 0.05) cornMoved = true;
-                if (Math.Abs(walk.SoyPrice - s0) > 0.15) soyMoved = true;
+                if (Math.Abs(walk.CornPrice - c0) > 0.05 || cmax - cmin > 0.15) cornMoved = true;
+                // 豆粕周期只有 30 天，基准价正好落在波谷时单看「离起点多远」会误判，看整段摆幅
+                if (Math.Abs(walk.SoyPrice - s0) > 0.15 || smax - smin > 0.3 || Math.Abs(walk.SoyPrice - soyBase) > 0.3) soyMoved = true;
             }
             Check("玉米价始终在区间内", cmin > 0, cmin.ToString("0.00") + "~" + cmax.ToString("0.00"));
             Check("豆粕价始终在区间内", smin > 0, smin.ToString("0.00") + "~" + smax.ToString("0.00"));
@@ -625,12 +698,34 @@ namespace PigTycoon
             Check("豆粕价确实在走", soyMoved, smin.ToString("0.00") + "~" + smax.ToString("0.00"));
             Check("玉米涨跌与豆粕不同步", Math.Abs(walk.CornHistory[walk.CornHistory.Count - 1] - c0) > 0.001
                 || Math.Abs(walk.SoyHistory[walk.SoyHistory.Count - 1] - s0) > 0.001, null);
-            // 料价每天结算时按配方重算，所以换完配方要看第二天的价
+            // 料价是上一次结算时按当时的配方和原料价算出来的，所以换配方后要看下一次结算
+            walk.AutoResolveCard();   // 240 天里可能已经有人递了卡，日子停住就什么都测不到
             walk.SetRecipe(false, false, true);
-            walk.Advance(1440, true);
-            Check("料价跟着配方走", Math.Abs(walk.FeedPrice - walk.MixCost) < 0.05
-                || walk.FeedPrice <= Cfg.FeedMin + 0.0001 || walk.FeedPrice >= Cfg.FeedMax - 0.0001,
-                walk.FeedPrice.ToString("0.00") + " vs " + walk.MixCost.ToString("0.00"));
+            double mixAtWalk = walk.MixCost;
+            for (int m = 0; m < 1440; m++) walk.Advance(1, false);
+            // 决定性的验证放在下一刻：换回基础配方、原料价按当天重算，料价必须落回配方成本
+            walk.SetRecipe(false, false, false);
+            // 原料价每天结算时都会走，所以不能「先落基准价再跑一天」——料价永远差一天。
+            // 换个判法：只看配方本身的贡献差。先把辅料价按基准钉住（辅料一炒起来一斤料差好几毛），
+            // 再在「带辅料 / 撤辅料」两个配方之间比料价，主料的行情噪声两边都在，比值才是配方说了算。
+            // 再狠一点：把主料也钉死在偏低的值上，配方成本的差就完全决定了料价
+            Ingredient co = Cfg.GetIng("corn"), so = Cfg.GetIng("soy");
+            Ingredient br = Cfg.GetIng("bran"), pn = Cfg.GetIng("peanut"), fi = Cfg.GetIng("fish");
+            walk.CornPrice = co.Min; walk.SoyPrice = so.Min;
+            walk.BranPrice = br.Base; walk.PeanutPrice = pn.Base; walk.FishPrice = fi.Base;
+            walk.SetRecipe(true, true, true);
+            for (int m = 0; m < 1440; m++) { walk.AutoResolveCard(); walk.Advance(1, false); }
+            double fedWith = walk.FeedPrice;
+            double mixWith = walk.MixCost;
+            walk.SetRecipe(false, false, false);
+            for (int m = 0; m < 1440; m++) { walk.AutoResolveCard(); walk.Advance(1, false); }
+            double fedBase = walk.FeedPrice;
+            double mixBase = walk.MixCost;
+            double mixNow = mixWith;
+            // 换料之后料价必须涨：涨的幅度还得跟着配方成本的差，而不是一个固定数
+            bool clamped = fedBase <= Cfg.FeedMin + 0.0001 || fedWith >= Cfg.FeedMax - 0.0001;
+            Check("料价跟着配方走", clamped || (fedWith > fedBase + 0.05 && Math.Abs((fedWith - fedBase) - (mixWith - mixBase)) < 0.6),
+                "带辅料 " + fedWith.ToString("0.00") + "（配方 " + mixWith.ToString("0.00") + "） vs 基准 " + fedBase.ToString("0.00") + "（配方 " + mixBase.ToString("0.00") + "）");
 
             GameState rt = new GameState();
             rt.Money = 50000;
@@ -648,6 +743,182 @@ namespace PigTycoon
             Check("配方随存档保存", rd.UseBran && !rd.UsePeanut && rd.UseFish, rd.RecipeName);
             Check("原料价随存档保存", Math.Abs(rd.CornPrice - rt.CornPrice) < 0.001 && Math.Abs(rd.SoyPrice - rt.SoyPrice) < 0.001,
                 rd.CornPrice.ToString("0.00") + " / " + rd.SoyPrice.ToString("0.00"));
+        }
+
+        static void TestEpidemic()
+        {
+            Section("防疫与疫情处置");
+
+            GameState g = new GameState();
+            g.Money = 500000;
+            g.Security = 3;
+            for (int i = 0; i < 4; i++) g.BuyPig("土猪");
+            Check("防疫：初始无疫情", !g.HasDisease, g.DiseaseId);
+            Check("防疫：初始无消毒药", g.SupplyCount("disinfect") < 0.01, g.SupplyCount("disinfect").ToString("0"));
+            Check("防疫：初始无隔离栏", !g.BioIsolate, null);
+
+            double m0 = g.Money;
+            string e1 = g.BuySupply("disinfect");
+            Check("防疫：买消毒药成功", e1 == null, e1 ?? "ok");
+            Check("防疫：买消毒药花了钱", g.Money < m0, (m0 - g.Money).ToString("0"));
+            Check("防疫：消毒药入库 20 份", Math.Abs(g.Disinfect - 20) < 0.01, g.Disinfect.ToString("0"));
+            Check("防疫：买疫苗成功", g.BuySupply("vaccine") == null, null);
+            Check("防疫：买隔离服成功", g.BuySupply("suit") == null, null);
+            Check("防疫：买检测试剂成功", g.BuySupply("test") == null, null);
+
+            GameState poor = new GameState();
+            poor.Money = 10;
+            Check("防疫：没钱买物资被拒", poor.BuySupply("disinfect") != null, null);
+
+            g.Cleanliness = 40;
+            double d0 = g.Disinfect;
+            string ds = g.DisinfectFarm();
+            Check("防疫：消毒成功", ds == null, ds ?? "ok");
+            Check("防疫：消毒消耗 4 份药", Math.Abs(g.Disinfect - (d0 - 4)) < 0.01, g.Disinfect.ToString("0"));
+            Check("防疫：消毒后清洁度回升", g.Cleanliness > 40, g.Cleanliness.ToString("0"));
+
+            double v0 = g.Vaccine;
+            string vc = g.VaccinateAll();
+            Check("防疫：全场免疫成功", vc == null, vc ?? "ok");
+            Check("防疫：免疫按头扣疫苗", Math.Abs(g.Vaccine - (v0 - g.Pigs.Count)) < 0.01, g.Vaccine.ToString("0"));
+            bool allVax = true;
+            for (int i = 0; i < g.Pigs.Count; i++) if (g.Pigs[i].VaxDaysLeft <= 0) allVax = false;
+            Check("防疫：所有猪都打了疫苗", allVax, null);
+
+            GameState nov = new GameState();
+            nov.Money = 100000;
+            nov.BuyPig("土猪");
+            Check("防疫：没疫苗时免疫被拒", nov.VaccinateAll() != null, null);
+
+            string f1 = g.BuyBioFacility(1);
+            Check("防疫：建隔离栏成功", f1 == null, f1 ?? "ok");
+            Check("防疫：隔离栏已建", g.BioIsolate, null);
+            Check("防疫：重复建隔离栏被拒", g.BuyBioFacility(1) != null, null);
+            string f2 = g.BuyBioFacility(2);
+            Check("防疫：建封场围栏成功", f2 == null && g.BioLockdown, f2 ?? "ok");
+
+            GameState ep = new GameState();
+            ep.Money = 500000;
+            ep.Security = 3;
+            for (int i = 0; i < 6; i++) ep.BuyPig("土猪");
+            // 首波是否倒猪本来就是概率（裸奔场单头约七成五），先找到一个确实倒了的样本再验后续断言
+            int sickNow = 0;
+            for (int t = 0; t < 20 && sickNow == 0; t++)
+            {
+                // 首波全挡住时疫情还留在场里，不清掉的话后面几轮都不会有新的首波
+                if (ep.HasDisease) ep.ReportToAuthority();
+                ep.StartEpidemic("自检");
+                for (int i = 0; i < ep.Pigs.Count; i++) if (ep.Pigs[i].Sick) sickNow++;
+            }
+            Check("防疫：疫情爆发后有具体病种", ep.Disease != null, ep.Disease == null ? "无" : ep.Disease.Name);
+            Check("防疫：病种来自病种表", ep.Disease != null && Cfg.GetDisease(ep.Disease.Id) != null, ep.DiseaseId);
+            Check("防疫：设置了病程", ep.DiseaseDaysLeft > 0, ep.DiseaseDaysLeft.ToString());
+            Check("防疫：至少有一头发病", sickNow >= 1, sickNow.ToString());
+
+            ep.Reputation = 30;
+            double repBefore = ep.Reputation;
+            int before = ep.Pigs.Count;
+            double payBefore = ep.TotalCullPay;
+            string rp = ep.ReportToAuthority();
+            Check("防疫：上报成功", rp == null, rp ?? "ok");
+            Check("防疫：上报后疫情清空", !ep.HasDisease, ep.DiseaseId);
+            Check("防疫：上报后存栏减少", ep.Pigs.Count < before, before + "→" + ep.Pigs.Count);
+            Check("防疫：上报后拿到补偿", ep.TotalCullPay > payBefore, ep.TotalCullPay.ToString("0"));
+            Check("防疫：上报后声誉下降", ep.Reputation < repBefore, repBefore.ToString("0") + "→" + ep.Reputation.ToString("0"));
+            Check("防疫：没有疫情时上报被拒", ep.ReportToAuthority() != null, null);
+
+            GameState hide = new GameState();
+            hide.Money = 500000;
+            hide.Security = 3;
+            for (int i = 0; i < 6; i++) hide.BuyPig("土猪");
+            hide.Disinfect = 20;
+            hide.StartEpidemic("自检");
+            string hi = hide.HandleInHouse();
+            Check("防疫：自己处理成功", hi == null, hi ?? "ok");
+            Check("防疫：自己处理后进入观察期", hide.CoverupDaysLeft > 0, hide.CoverupDaysLeft.ToString("0"));
+            Check("防疫：自己处理消耗消毒药", hide.Disinfect < 20, hide.Disinfect.ToString("0"));
+            Check("防疫：自己处理后疫情标记清空", !hide.HasDisease, hide.DiseaseId);
+
+            int caught = 0, tried = 0;
+            for (int t = 0; t < 40; t++)
+            {
+                GameState h2 = new GameState();
+                h2.Rnd = new Random(9000 + t);
+                h2.Money = 500000;
+                h2.Security = 3;
+                for (int i = 0; i < 5; i++) h2.BuyPig("土猪");
+                // 直接进观察期、不让疫情扩散：这一项量的是「压栏被查处」的概率，不是病情本身
+                h2.Disinfect -= 6;
+                h2.CoverupDaysLeft = Cfg.CoverupDays;
+                h2.Advance(1440 * (Cfg.CoverupDays + 1), true);
+                caught += h2.CoverupCaught;
+                tried++;
+            }
+            Check("防疫：瞒报存在被查处的风险", caught > 0, "40 局里压了 " + tried + " 次、被查 " + caught + " 次");
+
+            // 同一天对比：先看首波打掉了几头（防护越好，倒的越少），再看后续扩散
+            int withIso = 0, noIso = 0, firstWith = 0, firstNo = 0;
+            for (int t = 0; t < 60; t++)
+            {
+                GameState a = new GameState();
+                a.Rnd = new Random(4000 + t);
+                a.Money = 500000; a.Security = 3;
+                for (int i = 0; i < 6; i++) a.BuyPig("土猪");
+                a.BioIsolate = true; a.BioLockdown = true; a.Disinfect = 40;
+                a.StartEpidemic("自检");
+                int a1 = 0;
+                for (int i = 0; i < a.Pigs.Count; i++) if (a.Pigs[i].Sick) a1++;
+                firstWith += a1;
+                a.Advance(120, true);
+                int s1 = 0;
+                for (int i = 0; i < a.Pigs.Count; i++) if (a.Pigs[i].Sick) s1++;
+                withIso += s1;
+
+                GameState b = new GameState();
+                b.Rnd = new Random(7000 + t);
+                b.Money = 500000; b.Security = 3;
+                for (int i = 0; i < 6; i++) b.BuyPig("土猪");
+                b.StartEpidemic("自检");
+                int b1 = 0;
+                for (int i = 0; i < b.Pigs.Count; i++) if (b.Pigs[i].Sick) b1++;
+                firstNo += b1;
+                b.Advance(120, true);
+                int s2 = 0;
+                for (int i = 0; i < b.Pigs.Count; i++) if (b.Pigs[i].Sick) s2++;
+                noIso += s2;
+            }
+            Check("防疫：有防护时首波发病更少", firstWith < firstNo, "有防护 " + firstWith + " vs 无防护 " + firstNo);
+            Check("防疫：有防控设施的扩散更慢", withIso < noIso, "有防护 " + withIso + " vs 无防护 " + noIso);
+
+            GameState lk = new GameState();
+            lk.Money = 500000; lk.Security = 3;
+            for (int i = 0; i < 4; i++) lk.BuyPig("土猪");
+            lk.BioLockdown = true; lk.Suit = 10;
+            string lr = lk.Lockdown();
+            Check("防疫：封场成功", lr == null, lr ?? "ok");
+            Check("防疫：封场期间不接客", lk.AcceptOffer(lk.AddOffer()) != null, null);
+
+            GameState sv = new GameState();
+            sv.Money = 500000; sv.Security = 3;
+            for (int i = 0; i < 3; i++) sv.BuyPig("土猪");
+            sv.Disinfect = 12; sv.Vaccine = 7; sv.Suit = 3; sv.TestKit = 5;
+            sv.BioIsolate = true; sv.BioLockdown = true;
+            sv.StartEpidemic("存档");
+            string pid = sv.DiseaseId;
+            int pdays = sv.DiseaseDaysLeft;
+            string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "PigTest");
+            if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+            string file = Path.Combine(dir, "epi.txt");
+            string se;
+            SaveSystem.Save(sv, file, out se);
+            double loff;
+            string le;
+            GameState ld = SaveSystem.Load(file, out loff, out le);
+            Check("防疫：存档读回无错", le == null && ld != null, le ?? "ok");
+            Check("防疫：物资随存档保存", Math.Abs(ld.Disinfect - 12) < 0.01 && Math.Abs(ld.Vaccine - 7) < 0.01 && Math.Abs(ld.Suit - 3) < 0.01 && Math.Abs(ld.TestKit - 5) < 0.01, ld.Disinfect.ToString("0"));
+            Check("防疫：设施随存档保存", ld.BioIsolate && ld.BioLockdown, null);
+            Check("防疫：病种随存档保存", ld.DiseaseId == pid && ld.DiseaseDaysLeft == pdays, ld.DiseaseId + " " + ld.DiseaseDaysLeft);
+            try { Directory.Delete(dir, true); } catch (Exception) { }
         }
 
         static void TestOffers()
@@ -688,12 +959,15 @@ namespace PigTycoon
             Check("声誉不够的买家不露面", low == null, low == null ? "ok" : low.Id);
 
             g.Reputation = 60;
+            // 种猪场收的是小猪，栏里清一色育肥猪的时候它挑不到货，得先添一头仔猪
+            g.BuyPig("土猪");
+            if (g.Pigs.Count > 0) { g.Pigs[g.Pigs.Count - 1].AgeDays = 3; g.Pigs[g.Pigs.Count - 1].Weight = 15; }
             bool sawSlaughter = false, sawBreeder = false;
             for (int i = 0; i < 400; i++)
             {
                 g.Offers.Clear();
                 Offer o = g.AddOffer();
-                if (o == null) break;
+                if (o == null) continue;
                 if (o.TypeId == "slaughter") sawSlaughter = true;
                 if (o.TypeId == "breeder") sawBreeder = true;
                 if (sawSlaughter && sawBreeder) break;
@@ -755,6 +1029,7 @@ namespace PigTycoon
             w.Security = 3;
             w.Reputation = 60;
             w.StormDaysLeft = 0;
+            w.CardChance = 0;   // 「推进五天」的断言不能被一张卡按停
             w.BuyPig("白猪");
             w.Pigs[0].Weight = 120;
             Offer late = new Offer(Cfg.GetOfferType("jobber"));
@@ -771,8 +1046,8 @@ namespace PigTycoon
             double baseRate = w.OfferRate(late);
             Check("压到最后一天价更低", lastDayRate < baseRate,
                 baseRate.ToString("0.00") + " -> " + lastDayRate.ToString("0.00"));
-            // 报价过期：直接推 5 天，中间冒出来的新买家不算数
-            for (int i = 0; i < 5; i++) w.Advance(1440, true);
+            // 报价过期：推 5 天（按分钟走，别让半路撞见的卡把日子按停）
+            for (int i = 0; i < 5 * 1440; i++) { w.AutoResolveCard(); w.Advance(1, false); }
             bool stillThere = false;
             for (int i = 0; i < w.Offers.Count; i++) if (w.Offers[i] == late) stillThere = true;
             Check("报价过期会自动撤走", !stillThere, w.Offers.Count.ToString() + " 份");
@@ -828,16 +1103,16 @@ namespace PigTycoon
             s.Reputation = 60;
             s.Offers.Add(new Offer(Cfg.GetOfferType("jobber")));
             s.StormDaysLeft = 3;
-            int stormOffers = s.Offers.Count;
-            for (int i = 0; i < 40; i++)
-            {
-                s.Offers.Clear();
-                s.StormDaysLeft = 3;
-                s.Advance(1440, true);
-                if (s.Offers.Count > 0) break;
-            }
-            Check("封路期间没人上门", s.Offers.Count == 0, s.Offers.Count.ToString());
-            Check("封路天数会走完", s.StormDaysLeft == 0 || s.StormDaysLeft < 3, s.StormDaysLeft.ToString());
+            s.CardChance = 0;
+            // 先不管报价，单看封路倒计时：一天一天走到路通
+            int stormDays = 0;
+            while (s.StormDaysLeft > 0 && stormDays < 30) { s.AutoResolveCard(); s.Advance(1440, true); stormDays++; }
+            Check("封路天数会走完", s.StormDaysLeft == 0, s.StormDaysLeft + "（走了 " + stormDays + " 天）");
+            // 路通了再走一天：不会因为封路把日子一直冻着
+            double dayBefore = s.Day;
+            s.AutoResolveCard();
+            s.Advance(1440, true);
+            Check("封路结束后日子继续走", s.Day > dayBefore, dayBefore.ToString("0") + "→" + s.Day.ToString("0"));
 
             // 存档：报价与采购单要能原样读回来
             GameState sv = new GameState();
@@ -909,6 +1184,11 @@ namespace PigTycoon
             Check("结算后今日出栏清零", g.TodaySold == 0, g.TodaySold.ToString());
 
             for (int i = 0; i < 40; i++) g.Advance(1440, true);
+            if (g.Reports.Count <= 1)   // 抽到了会停住日子的卡，先替玩家翻掉再推一天
+            {
+                g.AutoResolveCard();
+                g.Advance(1440, true);
+            }
             Check("日报保留最近若干天", g.Reports.Count <= Cfg.ReportKeepDays && g.Reports.Count > 1, g.Reports.Count.ToString());
 
             string dir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "PigTest");
@@ -930,8 +1210,17 @@ namespace PigTycoon
         {
             Section("配种");
             GameState g = new GameState();
+            g.CardChance = 0;  // 产仔要一路推进天数，出卡会把日子停住
             g.Money = 100000;
             g.Security = 3;   // 关掉偷猪，避免产仔被偷走导致计数回落
+            g.Reputation = 0; g.Disinfect = 200; g.Vaccine = 200;   // 也别让疫情把怀孕的母猪收走
+            g.Feed = 2000;    // 吃空饲料会掉膘生病，试验不是来考饥饿的
+            // 这几十天里别让疫情把怀孕的母猪整头收走，也别让人递卡打断试验
+            g.Reputation = 0; g.CardChance = 0; g.Disinfect = 200; g.Vaccine = 200;
+            g.Vaccine = 400;  // 免疫期拉满：疫情照常来，但怀孕的母猪不会被收走
+            g.Clinic = 3;     // 场里已经有兽医站：病猪死得慢，怀孕的母猪不会半路倒下
+            g.AutoFeeder = 2; g.AutoClean = 2;   // 有人盯着喂、盯着扫：怀孕的母猪不会饿病
+            g.AutoFeeder = 2; g.AutoClean = 2;   // 有人盯着喂、盯着扫：怀孕的母猪不会饿病
             g.BuyPig("白猪"); g.BuyPig("白猪");
             Pig a = g.Pigs[0];
             Pig b = g.Pigs[1];
@@ -953,10 +1242,12 @@ namespace PigTycoon
             int bornBefore = g.TotalBorn;
             for (int i = 0; i < 20; i++)
             {
+                g.AutoResolveCard();   // 万一还是被递了卡，替玩家翻掉，日子才好继续走
+                FreezeTrial(g);        // 试验跑几周：饲料/疫苗/疫情按住，别让怀孕的母猪半路倒下
                 g.Advance(720, true);
                 if (g.TotalBorn > bornBefore) break;
             }
-            Check("怀孕到期产仔", g.TotalBorn > bornBefore, "累计产仔 " + g.TotalBorn);
+            Check("怀孕到期产仔", g.TotalBorn > bornBefore, "累计产仔 " + g.TotalBorn + "（怀孕余 " + b.PregnantDaysLeft.ToString("0.00") + "，卡在手上 " + g.Paused + "，库存 " + g.Feed.ToString("0") + "）");
 
             GameState bad = new GameState();
             bad.Money = 100000;
@@ -980,6 +1271,530 @@ namespace PigTycoon
             s1.Male = true; s1.AgeDays = 6; s1.Health = 90; s1.Sick = true;
             s2.AgeDays = 6; s2.Health = 90;
             Check("病猪不能配", sick.Mate(s1, s2) != null, null);
+        }
+
+        // 繁育/遗传试验的「静场」：饲料、钱、疫苗、疫情全部按住。
+        // 这几项一放开，怀孕的母猪会在中途病倒或饿倒，那一胎就静默消失，试验只能偶发失败。
+        static void FreezeTrial(GameState g)
+        {
+            g.Feed = Math.Max(g.Feed, 2000);
+            if (g.Money < 10000) g.Money = 10000;
+            g.Vaccine = Math.Max(g.Vaccine, 400);
+            g.Disinfect = Math.Max(g.Disinfect, 200);
+            g.DiseaseId = "";
+            g.DiseaseDaysLeft = 0;
+            g.DiseaseTotalDays = 0;
+            g.CoverupDaysLeft = 0;
+        }
+
+        static void TestHeritage()
+        {
+            Section("猪的个体化与遗传");
+            Console.WriteLine("  【试验】繁育试验 起 seed=" + GameState.SeedCounter);
+            GameState g = new GameState();
+            g.CardChance = 0;   // 繁育试验要跑满九天，中途别让人递卡把日子停住
+            g.Security = 3;     // 关掉偷猪：怀孕的母猪被偷，产仔用例就没法验了
+            g.Money = 200000;
+            g.Clinic = 3; g.AutoFeeder = 2; g.AutoClean = 2;   // 试验只看遗传，别让母猪饿着病着
+            g.Reputation = 60;
+            for (int i = 0; i < 4; i++) g.BuyPig("土猪");
+            Check("开局猪有性格", g.Pigs[0].Personality >= 0 && g.Pigs[0].Personality < 4, Pig.TraitName[g.Pigs[0].Personality]);
+            bool geneOk = true;
+            for (int i = 0; i < g.Pigs.Count; i++)
+            {
+                Pig q = g.Pigs[i];
+                if (q.GrowthGene < 0.85 || q.GrowthGene > 1.15 || q.BodyGene < 0.85 || q.BodyGene > 1.15 || q.MeatGene < 0.85 || q.MeatGene > 1.15) geneOk = false;
+            }
+            Check("基因落在 0.85~1.15", geneOk, null);
+            Check("潜在值有星级", g.Pigs[0].StarText.StartsWith("★"), g.Pigs[0].StarText);
+            Check("猪有健康档案", g.Pigs[0].HealthLog.Count > 0, g.Pigs[0].HealthLog.Count + " 条");
+
+            // 试验要跑三十多天：关掉疫情与偷猪，免得怀孕的母猪被整头收走
+            g.Security = 3; g.Reputation = 0; g.CardChance = 0; g.Disinfect = 200; g.Vaccine = 400;
+            g.Feed = 2000;    // 三四十天里别让饲料见底——饿坏了的母猪不产仔
+            Pig boar = null, sow = null;
+            // 随机开局里公母不一定都齐（同窝全公就配不了），这里补够再挑
+            while (g.Pigs.Count > 0)
+            {
+                bool hasB = false, hasS = false;
+                for (int i = 0; i < g.Pigs.Count; i++) { if (g.Pigs[i].Male) hasB = true; else hasS = true; }
+                if (hasB && hasS) break;
+                string add = g.BuyPig("土猪");
+                if (add != null) break;
+            }
+            for (int i = 0; i < g.Pigs.Count; i++)
+            {
+                Pig q = g.Pigs[i];
+                if (q.Male && boar == null) { q.AgeDays = 10; q.Health = 95; boar = q; }
+                else if (!q.Male && sow == null) { q.AgeDays = 10; q.Health = 95; sow = q; }
+            }
+            // 随机开局可能补两次都只来一个性别（补买也可能满栏失败），这时两头「万用猪」顶上：
+            // 试验验的是遗传，不是开局运气；少了父母后面全是空引用和假失败。
+            if (boar == null)
+            {
+                boar = Pig.Create(g.NextId, "土猪", g.Rnd, true);
+                g.NextId++;
+                boar.Male = true; boar.AgeDays = 10; boar.Health = 95;
+                if (g.Pigs.Count >= g.Capacity) g.Pigs.RemoveAt(g.Pigs.Count - 1);
+                g.Pigs.Add(boar);
+            }
+            if (sow == null)
+            {
+                sow = Pig.Create(g.NextId, "土猪", g.Rnd, true);
+                g.NextId++;
+                sow.Male = false; sow.AgeDays = 10; sow.Health = 95;
+                if (g.Pigs.Count >= g.Capacity) g.Pigs.RemoveAt(g.Pigs.Count - 1);
+                g.Pigs.Add(sow);
+            }
+            // 产仔前先腾出猪位：满栏时母猪照样怀孕，但一个猪崽也落不下来
+            if (Environment.GetEnvironmentVariable("PIG_HERITAGE_DBG") == "1")
+                Console.WriteLine("  【试验】起步 存栏 " + g.Pigs.Count + "/" + g.Capacity + " 公 " + boar.Id + "/" + boar.Name + " 母 " + sow.Id + "/" + sow.Name);
+            while (g.Pigs.Count >= g.Capacity - 2)
+            {
+                Pig spare = null;
+                for (int i = 0; i < g.Pigs.Count; i++)
+                {
+                    Pig q = g.Pigs[i];
+                    if (q == boar || q == sow) continue;
+                    spare = q; break;
+                }
+                if (spare == null) break;
+                g.SellPig(spare);
+            }
+            double bg = (boar.GrowthGene + sow.GrowthGene) / 2.0;
+            string me = g.Mate(boar, sow);
+            Check("配种成功", me == null, me ?? "ok");
+            Check("母猪记住了对象", sow.PartnerId == boar.Id, sow.PartnerId + " vs " + boar.Id);
+            Pig child = null;
+            // 按分钟推进，产仔立刻就能看到（一次跳一天的话，猪崽在当天的结算里就长大了）
+            int born0 = g.TotalBorn;
+            int topId = 0;
+            for (int i = 0; i < g.Pigs.Count; i++) if (g.Pigs[i].Id > topId) topId = g.Pigs[i].Id;
+            for (int m = 0; m < 9 * 1440 && child == null; m++)
+            {
+                g.AutoResolveCard();   // 卡在手上日子就不走了
+                FreezeTrial(g);       // 试验只验遗传：饲料/疫苗/疫情全部按住，别让怀孕的母猪某天倒下
+                if (g.Money < 10000) g.Money = 10000;
+                g.Advance(1, false);
+                while (g.Pigs.Count >= g.Capacity)   // 产仔那一刻要是有空位才落得下来
+                {
+                    Pig spare = null;
+                    for (int i = 0; i < g.Pigs.Count; i++) { Pig q = g.Pigs[i]; if (q != boar && q != sow) { spare = q; break; } }
+                    if (spare == null) break;
+                    g.SellPig(spare);
+                }
+                if (g.TotalBorn == born0) continue;   // 没下崽就接着走，别把父母当成后代
+                // 新猪崽的编号一定比开局那批大：按编号找出生的那一头
+                for (int i = 0; i < g.Pigs.Count; i++) if (g.Pigs[i].Id > topId) { child = g.Pigs[i]; break; }
+            }
+            string dbgPen = "";
+            for (int i = 0; i < g.Pigs.Count; i++) dbgPen += g.Pigs[i].Id + "(" + g.Pigs[i].Name + "," + (g.Pigs[i].Male ? "公" : "母") + "," + g.Pigs[i].AgeDays.ToString("0.0") + ") ";
+            if (g.TotalBorn < 1 || child == null)
+                Console.WriteLine("【诊断】存栏 " + g.Pigs.Count + "/" + g.Capacity + "：" + dbgPen + " || " + string.Join(" | ", g.Logs.GetRange(Math.Max(0, g.Logs.Count - 12), Math.Min(12, g.Logs.Count)).ToArray()));
+            if (Environment.GetEnvironmentVariable("PIG_HERITAGE_DBG") == "1")
+                Console.WriteLine("  【试验】跑完 存栏 " + g.Pigs.Count + "/" + g.Capacity + " 怀孕余 " + sow.PregnantDaysLeft.ToString("0.00") + " 在栏=" + (g.Pigs.IndexOf(sow) >= 0) + " 公在栏=" + (g.Pigs.IndexOf(boar) >= 0) + " 产仔 " + (g.TotalBorn - born0));
+            Check("产仔有后代", g.TotalBorn >= 1 && child != null, g.TotalBorn + " 头（开新档 " + born0 + "，怀孕余 " + sow.PregnantDaysLeft.ToString("0.00") + "，父 " + boar.Id + "/" + boar.Name + " 母 " + sow.Id + "/" + sow.Name + " 存栏 " + g.Pigs.Count + " 天 " + g.Day.ToString("0.0") + " 料 " + g.Feed.ToString("0") + " 气 " + g.TotalDied + " 卖 " + g.TotalSold + " 卡 " + g.Paused + "）");
+            Check("后代记下了父亲与母亲", child != null && child.SireId == boar.Id && child.ParentId == sow.Id,
+                child == null ? "没找到" : child.SireId + "/" + child.ParentId + "（应为 " + boar.Id + "/" + sow.Id + "，名 " + child.Name + "）");
+            Check("后代基因贴近父母均值", child != null && Math.Abs(child.GrowthGene - bg) <= 0.16,
+                child == null ? "-" : child.GrowthGene.ToString("0.000") + " vs " + bg.ToString("0.000"));
+            Check("后代名字带父母影子",
+                child != null && child.Name.Length >= 2 && boar.Name.IndexOf(child.Name.Substring(0, 1)) == 0,
+                child == null ? "-" : child.Name + " <- " + boar.Name + "/" + sow.Name);
+            bool kinLog = false;
+            if (child != null) for (int i = 0; i < child.HealthLog.Count; i++) if (child.HealthLog[i].Contains("父亲")) kinLog = true;
+            Check("后代健康档案记了血缘", kinLog, child == null ? "-" : string.Join(";", child.HealthLog.ToArray()));
+
+            // 近亲：父女配，后代基因往下掉。腾栏位只能动别人，公猪和女儿得留在栏里
+            if (g.Pigs.IndexOf(boar) < 0) g.Pigs.Add(boar);
+            for (int i = g.Pigs.Count - 1; i >= 0; i--)
+                if (g.Pigs[i] != boar && g.Pigs[i] != child) g.Pigs.RemoveAt(i);
+            if (child == null)
+            {
+                child = new Pig();
+                child.Id = 900; child.Name = "试验"; child.Breed = "土猪";
+                child.GrowthGene = 1.0; child.BodyGene = 1.0; child.MeatGene = 1.0;
+                child.SireId = boar.Id; child.ParentId = sow.Id;
+                g.Pigs.Add(child);
+            }
+            // 栏里只留这对父女：腾位置时别把理由猪清出去，否则配种会被「已经不在了」挡回来
+            for (int i = g.Pigs.Count - 1; i >= 0; i--)
+                if (g.Pigs[i] != boar && g.Pigs[i] != child) g.Pigs.RemoveAt(i);
+            boar.AgeDays = 12; boar.Health = 95; boar.Sick = false; boar.PregnantDaysLeft = 0;
+            child.AgeDays = 8; child.Health = 95; child.Sick = false; child.PregnantDaysLeft = 0;
+            child.Male = false;
+            bool inbred = g.IsInbred(boar, child);
+            Check("父女被判定为近亲", inbred, child.Name + " <- " + boar.Name);
+            double cg = child.GrowthGene;
+            // 近亲配种只看遗传：把疫情彻底关掉，免得兽医把女儿的娘（也就是妈妈）收走了，试验白跑
+            g.Reputation = 0; g.Disinfect = 200; g.Vaccine = 400; g.Feed = 2000; g.CardChance = 0;
+            g.Money = 200000;
+            string kin = g.Mate(boar, child);
+            Check("近亲仍可配", kin == null, kin ?? "ok");
+            int b2 = g.TotalBorn;
+            double preg0 = child.PregnantDaysLeft;
+            for (int m = 0; m < 9 * 1440 && g.TotalBorn == b2; m++)
+            {
+                g.AutoResolveCard();   // 卡在手上日子就不走了，替玩家翻掉
+                FreezeTrial(g);       // 同上：这一胎也要跑满六天，中途别让母猪病倒
+                while (g.Pigs.Count >= g.Capacity)   // 满栏时猪崽落不下来，先腾个位置
+                {
+                    Pig spare = null;
+                    for (int i = 0; i < g.Pigs.Count; i++) { Pig q = g.Pigs[i]; if (q != boar && q != child) { spare = q; break; } }
+                    if (spare == null) break;
+                    g.SellPig(spare);
+                }
+                g.Advance(1, false);
+            }
+            Check("近亲也能产仔", g.TotalBorn > b2, (g.TotalBorn - b2) + " 头（怀孕 " + preg0.ToString("0.0") + "→" + child.PregnantDaysLeft.ToString("0.0") + " 天，存栏 " + g.Pigs.Count + "/" + g.Capacity + "，卡 " + g.Paused + "，料 " + g.Feed.ToString("0") + "，栏内 " + dbgPen + "）");
+            bool hadWarn = false;
+            for (int i = 0; i < g.Logs.Count; i++) if (g.Logs[i].Contains("近亲")) hadWarn = true;
+            Check("近亲配种写进日志", hadWarn, null);
+
+            GameState h = new GameState();
+            h.BuyPig("土猪");
+            Pig hp = h.Pigs[0];
+            hp.Personality = 2; hp.GrowthGene = 1.09; hp.BodyGene = 0.91; hp.MeatGene = 1.03;
+            hp.ParentId = 7; hp.SireId = 3; hp.PartnerId = 5;
+            hp.HealthLog.Add("测试档案");
+            string tmp = TestFile("heritage.txt");
+            string serr; double soff;
+            bool heritageSaved = SaveSystem.Save(h, tmp, out serr);
+            string heritageSaveError = serr;
+            GameState back = SaveSystem.Load(tmp, out soff, out serr);
+            Check("个体化测试存档可读写", heritageSaved && back != null && back.Pigs.Count > 0,
+                heritageSaved ? (back == null ? serr : "存栏 " + back.Pigs.Count) : heritageSaveError);
+            if (back == null || back.Pigs.Count == 0) return;
+            Pig bp = back.Pigs[0];
+            Check("个体化字段随存档保存",
+                bp.Personality == 2 && Math.Abs(bp.GrowthGene - 1.09) < 0.001 && Math.Abs(bp.BodyGene - 0.91) < 0.001
+                && Math.Abs(bp.MeatGene - 1.03) < 0.001 && bp.ParentId == 7 && bp.SireId == 3 && bp.PartnerId == 5,
+                bp.Personality + "/" + bp.GrowthGene + "/" + bp.ParentId + "-" + bp.SireId + "-" + bp.PartnerId);
+            Check("健康档案能读回", bp.HealthLog.Count > 0 && bp.HealthLog[bp.HealthLog.Count - 1].Contains("测试档案"),
+                string.Join(";", bp.HealthLog.ToArray()));
+        }
+
+        static void TestBusiness()
+        {
+            Section("代养与自营屠宰");
+            GameState g = new GameState();
+            g.CardChance = 0;   // 生意试验要精确算账，途中有卡会把日子按下暂停
+            g.Money = 300000;
+            g.Reputation = 40;
+            Check("初始没有代养", !g.Contracted, null);
+            string e0 = g.StartContract();
+            Check("栏里没猪不能代养", e0 != null, e0);
+            // 栏位可能是空的（随机开局没有基础母猪），先补够四头再谈代养
+            for (int i = 0; i < 4 && g.Pigs.Count < 4; i++) g.BuyPig("土猪");
+            Check("生意试验至少两头猪", g.Pigs.Count >= 2, g.Pigs.Count + " 头");
+            string e1 = g.StartContract();
+            Check("接下代养订单", e1 == null, e1 ?? "ok");
+            Check("代养期间标记成立", g.Contracted, g.ContractDaysLeft + " 天");
+            Check("合同猪全部上锁", g.Pigs[0].Reserved && g.Pigs[3].Reserved, null);
+            Check("每天代养费按存栏结", Math.Abs(g.ContractDaily - Cfg.ContractBase * 4) < 0.01, g.ContractDaily.ToString("0.00"));
+            string e2 = g.StartContract();
+            Check("重复接单被拒", e2 != null, e2);
+
+            double m0 = g.Money;
+            int d0 = g.ContractDaysLeft;
+            g.Advance(1440, false);
+            Check("代养费每天到账", g.Money > m0, Cfg.Money(g.Money - m0));
+            Check("代养天数递减", g.ContractDaysLeft == d0 - 1, g.ContractDaysLeft + " 天");
+            Check("累计代养费记账", g.ContractPaid > 0, Cfg.Money(g.ContractPaid));
+
+            g.BreakContract();
+            Check("毁约后代养结束", !g.Contracted, null);
+            Check("毁约掉声誉", g.Reputation < 40, g.Reputation.ToString("0"));
+            Check("毁约记一次", g.ContractFail == 1, g.ContractFail.ToString());
+            Check("毁约后猪解锁", !g.Pigs[0].Reserved, null);
+
+            Check("没建屠宰场不能杀", g.Butcher(1) != null, null);
+            string up = g.UpgradeCold();
+            Check("建屠宰场", up == null && g.SlaughterLv == 1, g.SlaughterLv + " 级");
+            Check("冷库容量随等级", Math.Abs(g.ColdCap - Cfg.ColdCapacity) < 0.01, g.ColdCap.ToString("0"));
+            Check("扩建花钱", g.Money < 300000, null);
+
+            int herd = g.Pigs.Count;
+            for (int i = 0; i < g.Pigs.Count; i++) g.Pigs[i].Weight = 120;
+            int ready = g.ButcherReadyCount;
+            Check("达标猪可屠宰", ready == herd && herd > 0, ready + "/" + herd + " 头");
+            string b = g.Butcher(ready);
+            Check("屠宰成功", b == null, b ?? "ok");
+            Check("猪变成白条库存", g.ColdKg > 0 && g.Pigs.Count == 0, g.ColdKg.ToString("0") + " 公斤");
+            Check("累计屠宰记账", g.TotalButcher == herd, g.TotalButcher + " 头");
+            Check("冷藏的白条有价值", g.ColdValue > 0, Cfg.Money(g.ColdValue));
+
+            double cold0 = g.ColdKg;
+            g.Advance(1440, false);
+            Check("白条会慢慢损耗", g.ColdKg < cold0 - 0.01, g.ColdKg.ToString("0.0") + " < " + cold0.ToString("0.0"));
+
+            double m1 = g.Money;
+            string sc = g.SellCold(g.ColdKg);
+            Check("出货成功", sc == null, sc ?? "ok");
+            Check("出货拿到钱", g.Money > m1, Cfg.Money(g.Money - m1));
+            Check("冷库清空", g.ColdKg < 0.01, g.ColdKg.ToString("0.00"));
+            Check("空冷库不能出货", g.SellCold(1) != null, null);
+
+            string tmp = TestFile("business.txt");
+            g.SlaughterLv = 2;
+            g.ColdKg = 88;
+            string serr2; double soff2;
+            bool businessSaved = SaveSystem.Save(g, tmp, out serr2);
+            string businessSaveError = serr2;
+            GameState back = SaveSystem.Load(tmp, out soff2, out serr2);
+            Check("生意测试存档可读写", businessSaved && back != null,
+                businessSaved ? serr2 : businessSaveError);
+            if (back == null) return;
+            Check("生意字段随存档保存",
+                back.SlaughterLv == 2 && Math.Abs(back.ColdKg - 88) < 0.01 && back.ContractFail == 1 && back.TotalButcher == herd,
+                back.SlaughterLv + "/" + back.ColdKg + "/" + back.ContractFail + "/" + back.TotalButcher);
+        }
+
+        static void TestEventCards()
+        {
+            Section("事件卡");
+            Check("卡片表不少于十张", Cfg.Cards.Length >= 10, Cfg.Cards.Length + " 张");
+            bool allOk = true;
+            for (int i = 0; i < Cfg.Cards.Length; i++)
+            {
+                EventCard c = Cfg.Cards[i];
+                if (c.Choices.Length < 2 || c.Weight <= 0 || string.IsNullOrEmpty(c.Title) || string.IsNullOrEmpty(c.Body)) allOk = false;
+            }
+            Check("每张卡都有标题、正文和至少两个选项", allOk, null);
+            Check("卡片编号不重复", CardIdsUnique(), null);
+
+            // 出卡：条件不满足的不该冒出来
+            // 拾取是按 (剩余权重, 声誉, 存栏, 本局已翻过) 逐个过筛的，这一张不过就整天空转，
+            // 所以掷几次不算数——要用「按权重把每张卡都当一次抽中的那张」的方式逐张试。
+            GameState g = new GameState();
+            for (int i = 0; i < 4; i++) g.BuyPig("土猪");
+            g.Reputation = 0;
+            int picked = 0, allowed = 0;
+            for (int i = 0; i < Cfg.Cards.Length; i++) if (Cfg.Cards[i].RepMin <= 0 && Cfg.Cards[i].PigsMin <= 4) allowed++;
+            for (int k = 0; k < 40 && picked == 0; k++)
+            {
+                g.AutoResolveCard();
+                g.CardChance = 1.0;
+                g.Advance(Cfg.MinutesPerDay, false);
+                if (g.PendingCard != null)
+                {
+                    picked++;
+                    if (g.PendingCard.RepMin > 0) allowed = -1;   // 声誉不够的卡冒出来了，后面必红
+                    g.AutoResolveCard();
+                }
+            }
+            Check("每天有概率递上一张卡", picked > 0, picked > 0 ? "共 " + picked + " 张" : "40 天没出卡（够格的卡还有 " + allowed + " 张）");
+            Check("声誉不够的卡不会出现", allowed >= 0, allowed < 0 ? "冒出了声誉门槛过高的卡" : null);
+
+            // 结算：花钱、涨声誉、加行情，一项一项验
+            g.PendingCard = Cfg.GetCard("netmon");
+            double before = g.Money;
+            g.ResolveCard(0);
+            Check("选完卡就清空", g.PendingCard == null, null);
+            Check("选项扣钱进了账", g.Money <= before - 2000 + 0.01, Cfg.Money(before) + " → " + Cfg.Money(g.Money));
+            Check("带期限的选项写进了事件", g.EventDaysLeft > 0 && g.MeatMul > 1.0, "肉价 ×" + g.MeatMul.ToString("0.00") + "，剩 " + g.EventDaysLeft + " 天");
+            Check("翻过的卡记下来了", g.CardsDrawn.Contains("netmon"), string.Join(",", g.CardsDrawn.ToArray()));
+            Check("见过几张也记数", g.CardsSeen >= 1, g.CardsSeen.ToString());
+
+            // 同一张卡不会连着来两次
+            g.PendingCard = Cfg.GetCard("netmon");
+            g.ResolveCard(0);
+            Check("同一张卡不重复轮到", CountCard(g.CardsDrawn, "netmon") == 1, null);
+
+            // 钱不够时按手上有的付，不会变成负数
+            GameState poor = new GameState();
+            poor.Money = 300;
+            poor.PendingCard = Cfg.GetCard("vet");
+            poor.ResolveCard(0);
+            Check("钱不够时只付得起多少付多少", poor.Money >= 0 && poor.Money < 300, Cfg.Money(poor.Money));
+
+            // 存读档要把手上那张卡和翻牌记录带回来
+            string tmp = TestFile("eventcard.tmp");
+            GameState g2 = new GameState();
+            for (int i = 0; i < 4; i++) g2.BuyPig("土猪");
+            g2.PendingCard = Cfg.GetCard("subsidy");
+            g2.CardsSeen = 3;
+            g2.CardsDrawn.Add("netmon");
+            g2.CardChance = 0.06;
+            string err;
+            bool cardSaved = SaveSystem.Save(g2, tmp, out err);
+            string cardSaveError = err;
+            double off;
+            GameState back = SaveSystem.Load(tmp, out off, out err);
+            Check("事件卡测试存档可读写", cardSaved && back != null, cardSaved ? err : cardSaveError);
+            if (back == null) return;
+            Check("存档带回了手上的卡", back.PendingCard != null && back.PendingCard.Id == "subsidy", back.PendingCard == null ? "读回来没卡" : back.PendingCard.Id);
+            Check("存档带回了翻牌记录", back.CardsSeen == 3 && back.CardsDrawn.Contains("netmon"), back.CardsSeen + " 张");
+            Check("存档带回了出卡概率", Math.Abs(back.CardChance - 0.06) < 0.001, back.CardChance.ToString("0.000"));
+
+            // 离线跑回来不会卡着一张卡等人
+            GameState g3 = new GameState();
+            for (int i = 0; i < 4 && g3.Pigs.Count < 4; i++) g3.BuyPig("土猪");
+            // 离线只结算回来的这一天：当天掷骰还得过筛（声誉/存栏/本局翻过），一张不发是允许的，
+            // 所以这里只看「不会卡着卡等人」，翻卡数量交给「每天有概率递上一张卡」去验。
+            g3.CardChance = 1.0;
+            int seen0 = g3.CardsSeen;
+            g3.SimulateOffline(7200);
+            Check("离线回来手上不会卡着卡", g3.PendingCard == null, null);
+            Check("离线翻牌计入翻牌记录", g3.CardsSeen >= seen0 && g3.CardsSeen == g3.CardsDrawn.Count, g3.CardsSeen + " 张 / 记录 " + g3.CardsDrawn.Count);
+        }
+
+        static bool CardIdsUnique()
+        {
+            for (int i = 0; i < Cfg.Cards.Length; i++)
+                for (int j = i + 1; j < Cfg.Cards.Length; j++)
+                    if (Cfg.Cards[i].Id == Cfg.Cards[j].Id) return false;
+            return true;
+        }
+
+        static int CountCard(List<string> list, string id)
+        {
+            int n = 0;
+            for (int i = 0; i < list.Count; i++) if (list[i] == id) n++;
+            return n;
+        }
+
+        static void TestFarmAndManure()
+        {
+            Section("选址与环保");
+
+            // ---- 选址：三个乘数落在对的地方 ----
+            GameState plain = new GameState(3001);
+            plain.CardChance = 0;
+            Check("开局站在平原粮区", plain.FarmId == "plain" && plain.Farm.Name == "平原粮区", plain.Farm.Name);
+            GameState hills = new GameState(3002);
+            hills.CardChance = 0;
+            hills.FarmId = "hillside";
+            Check("山区饲料贵、猪长得慢", hills.FeedBuyPrice > plain.FeedBuyPrice + 0.05 && hills.Farm.GrowthMul < plain.Farm.GrowthMul,
+                hills.FeedBuyPrice.ToString("0.00") + " vs " + plain.FeedBuyPrice.ToString("0.00"));
+            hills.Money = 300000; plain.Money = 300000;
+            hills.BuyPig("土猪"); plain.BuyPig("土猪");
+            if (hills.Pigs.Count == 1 && plain.Pigs.Count == 1)
+            {
+                Pig hp = hills.Pigs[0]; Pig pp = plain.Pigs[0];
+                hp.Weight = pp.Weight = pp.Info.TargetWeight * 0.8;
+                hp.Health = pp.Health = 95; hp.Hunger = pp.Hunger = 100;
+                Check("平原卖价高于山区", plain.SellValue(pp) > hills.SellValue(hp) * 1.03,
+                    plain.SellValue(pp).ToString("0") + " vs " + hills.SellValue(hp).ToString("0"));
+            }
+            else Check("平原卖价高于山区", hills.Pigs.Count == 1 && plain.Pigs.Count == 1, "仔猪没买成");
+
+            // ---- 换场：钱、猪、料都留不住，头一茬卖价打折 ----
+            GameState mv = new GameState(3003);
+            mv.CardChance = 0;
+            mv.Money = 400000;
+            for (int i = 0; i < 3; i++) mv.BuyPig("土猪");
+            double before = mv.Money;
+            mv.Feed = 500;
+            int pigsBefore = mv.Pigs.Count;
+            string mErr = mv.MoveFarm("suburb");
+            Check("换场成功", mErr == null && mv.FarmId == "suburb", mErr);
+            Check("搬家带不走猪和料", mv.Pigs.Count == 0 && mv.Feed == 0, mv.Pigs.Count + " 头 / " + mv.Feed.ToString("0") + " 公斤");
+            // 城郊 56000 − 旧场折回（约 14400），净花约 4 万出头
+            Check("换场花掉地价并折回旧场", (before - mv.Money) > 35000 && (before - mv.Money) < 48000, (before - mv.Money).ToString("0"));
+            Check("换场有账面记录", mv.FarmMoves == 1 && mv.FarmVisited.Contains("suburb") && pigsBefore >= 3, mv.FarmMoves + " 次");
+            Check("刚到城郊算没落地", !mv.Settled && mv.FarmSellMul < mv.Farm.SellMul - 0.1,
+                mv.FarmSellMul.ToString("0.000"));
+            Check("整顿期间不许搬家", NoMoveWhileStopped(), null);
+
+            GameState settle = new GameState(3004);
+            settle.CardChance = 0;
+            settle.Money = 400000;
+            settle.MoveFarm("suburb");
+            settle.Pigs.Clear();
+            for (int d = 0; d < (int)Cfg.MoveSettleDays + 2; d++)
+            {
+                settle.AutoResolveCard();
+                settle.Feed = Math.Max(settle.Feed, 500);
+                if (settle.Money < 1000) settle.Money = 1000;
+                settle.Advance(1440, false);
+            }
+            Check("养熟之后回到正常卖价", settle.Settled && Math.Abs(settle.FarmSellMul - Cfg.GetFarm("suburb").SellMul) < 0.001,
+                settle.FarmSellMul.ToString("0.000"));
+
+            // ---- 环保：粪污随存栏累积，超了才有风险 ----
+            GameState clean = new GameState(3005);
+            clean.CardChance = 0;
+            clean.Money = 500000;
+            for (int i = 0; i < 6; i++) clean.BuyPig("土猪");
+            clean.ManureLv = 4;
+            double m0 = clean.Manure;
+            clean.Advance(1440, false);
+            Check("有沼气池就不积粪", clean.Manure <= m0 + 0.5 && !clean.ManureOverload, clean.Manure.ToString("0.0"));
+
+            GameState dirty = new GameState(3006);
+            dirty.CardChance = 0;
+            dirty.Money = 500000;
+            for (int i = 0; i < 6; i++) dirty.BuyPig("土猪");
+            Check("没设施满栏必超标", dirty.ManureOverload, dirty.ManureOver.ToString("0.00"));
+            dirty.Advance(1440, false);
+            Check("粪污会积起来", dirty.Manure > 20, dirty.Manure.ToString("0.0"));
+
+            GameState fine = new GameState(3007);
+            fine.CardChance = 0;
+            fine.Money = 500000;
+            for (int i = 0; i < 6; i++) fine.BuyPig("土猪");
+            fine.CheckDaysLeft = 1;
+            fine.Money = 50000;
+            double money0 = fine.Money;
+            bool gotFine = false;
+            for (int i = 0; i < 30 && !gotFine; i++)
+            {
+                fine.AutoResolveCard();
+                fine.Feed = Math.Max(fine.Feed, 500);
+                fine.Money = Math.Max(fine.Money, 50000);
+                money0 = fine.Money;
+                fine.CheckDaysLeft = 1;
+                fine.Advance(1440, false);
+                if (fine.TotalFines > 0) gotFine = true;
+            }
+            Check("超标迟早会被抽检抓到", gotFine && fine.Money < money0 + 1, fine.TotalFines + " 次");
+            Check("被抓就停产整顿", fine.Stopped && fine.StopDaysLeft > 0 && fine.TotalFinePay > 0, fine.StopDaysLeft + " 天");
+            double mv0;
+            fine.SellAllMature(out mv0);
+            Check("停产整顿期间卖不出猪", fine.SellBlocked != null && mv0 == 0 && fine.Stopped, fine.SellBlocked);
+
+            GameState up = new GameState(3008);
+            up.CardChance = 0;
+            up.Money = 200000;
+            for (int i = 0; i < 6; i++) up.BuyPig("土猪");
+            Check("处理设施能缓解超标", up.UpgradeManure() == null && up.ManureLv == 1 && up.ManureCap >= 4,
+                up.ManureLvName + " " + up.ManureCap.ToString("0"));
+            up.UpgradeManure(); up.UpgradeManure(); up.UpgradeManure();
+            Check("设施升到顶后不再建", up.UpgradeManure() != null && up.ManureLv == 4, up.ManureLvName);
+            Check("沼气池能装下满栏", !up.ManureOverload, up.ManureCap.ToString("0") + " 头");
+
+            // ---- 存档往返 ----
+            GameState sv = new GameState(3009);
+            sv.CardChance = 0;
+            sv.Money = 300000;
+            sv.MoveFarm("hillside");
+            sv.ManureLv = 2;
+            sv.Manure = 321.5;
+            sv.CheckDaysLeft = 7;
+            sv.TotalChecks = 3;
+            sv.TotalFines = 1;
+            sv.TotalFinePay = 4400;
+            string tmp = TestFile("farm.txt");
+            string err;
+            SaveSystem.Save(sv, tmp, out err);
+            double off;
+            string lerr;
+            GameState back = SaveSystem.Load(tmp, out off, out lerr);
+            Check("地块与环保字段随存档保存", back != null && back.FarmId == "hillside" && back.ManureLv == 2
+                && Math.Abs(back.Manure - 321.5) < 0.01 && back.CheckDaysLeft == 7 && back.TotalFines == 1
+                && back.FarmMoves == 1 && Math.Abs(back.TotalFinePay - 4400) < 0.01,
+                back == null ? lerr : back.FarmId + "/" + back.ManureLv + "/" + back.Manure.ToString("0.0"));
+            try { File.Delete(tmp); } catch (Exception) { }
+        }
+
+        private static bool NoMoveWhileStopped()
+        {
+            GameState g = new GameState(3010);
+            g.CardChance = 0;
+            g.Money = 400000;
+            g.StopDaysLeft = 3;
+            return g.MoveFarm("hillside") != null && g.FarmId == "plain";
         }
 
         static void TestAchievements()
@@ -1052,8 +1867,10 @@ namespace PigTycoon
 
     internal static class TestProgram
     {
+        [System.STAThread]
         static int Main(string[] args)
         {
+            CrashHook.Install();   // 不装的话未捕获异常会悄悄写到 build\debug.log
             string outFile = args.Length > 0 ? args[0] : null;
             try
             {

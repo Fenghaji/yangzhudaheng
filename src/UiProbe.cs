@@ -146,18 +146,69 @@ namespace PigTycoon
             Check("状态卡均带强调色", cardAccent == cards.Count && cardAccent > 0, cardAccent + "/" + cards.Count);
 
             List<ActionButton> chips = new List<ActionButton>();
-            for (int i = 0; i < acts.Count; i++) if (acts[i].Width == 66) chips.Add(acts[i]);
-            Check("中心栏有四个入口按钮", chips.Count == 4, chips.Count + " 个");
+            for (int i = 0; i < acts.Count; i++) if (acts[i].Width == 66 || acts[i].Width == 76) chips.Add(acts[i]);
+            Check("中心栏有九个入口按钮", chips.Count == 9, chips.Count + " 个");
             string chipText = "";
             for (int i = 0; i < chips.Count; i++) chipText += chips[i].Text + " ";
-            Check("入口按钮为收猪/配种/日报/成就", chipText.Contains("收猪") && chipText.Contains("配种") && chipText.Contains("日报") && chipText.Contains("成就"), chipText.Trim());
+            Check("入口按钮含防疫/收猪/配种/日报/成就/生意/事件卡/选址/环保", chipText.Contains("防疫") && chipText.Contains("收猪") && chipText.Contains("配种") && chipText.Contains("日报") && chipText.Contains("成就") && chipText.Contains("生意") && chipText.Contains("事件卡") && chipText.Contains("选址") && chipText.Contains("环保"), chipText.Trim());
 
             List<SparkPanel> sparks = All<SparkPanel>(f);
             Check("行情卡带走势图", sparks.Count == 1, sparks.Count + " 个");
 
+            int describedActions = 0;
+            int lastActionBottom = 0;
+            Control actionHost = null;
+            bool chipGrid = chips.Count == 9;
+            for (int i = 0; i < acts.Count; i++)
+            {
+                if (!string.IsNullOrEmpty(acts[i].Description))
+                {
+                    describedActions++;
+                    actionHost = acts[i].Parent;
+                    lastActionBottom = Math.Max(lastActionBottom, acts[i].Bottom);
+                }
+            }
+            for (int i = 0; i < chips.Count; i++)
+            {
+                TableLayoutPanel nav = chips[i].Parent as TableLayoutPanel;
+                if (nav == null || nav.RowCount != 2) chipGrid = false;
+            }
+            Check("高级入口独立成两行导航", chipGrid, null);
+            Check("右侧保留十一个高频操作", describedActions == 11, describedActions + " 个");
+            Check("默认窗口展示全部日常操作", actionHost != null && lastActionBottom <= actionHost.ClientSize.Height,
+                actionHost == null ? "无容器" : lastActionBottom + "/" + actionHost.ClientSize.Height);
+            Check("表格数据行高度适合读数", grid != null && grid.RowTemplate.Height >= 36,
+                grid == null ? "null" : grid.RowTemplate.Height + "px");
+
+            Button pauseButton = null, saveButton = null, firstSpeed = null;
+            Label clockLabel = null;
+            for (int i = 0; i < buttons.Count; i++)
+            {
+                if (buttons[i].Text == "暂停") pauseButton = buttons[i];
+                if (buttons[i].Text == "存档") saveButton = buttons[i];
+                if (buttons[i].Text == "1×") firstSpeed = buttons[i];
+            }
+            for (int i = 0; i < labels.Count; i++) if (labels[i].Text.StartsWith("第")) { clockLabel = labels[i]; break; }
+            Size normalSize = f.Size;
+            f.Size = f.MinimumSize;
+            Application.DoEvents();
+            Check("最小窗口下倍速与存档不重叠", pauseButton != null && saveButton != null && pauseButton.Right + 8 <= saveButton.Left,
+                pauseButton == null || saveButton == null ? "缺按钮" : pauseButton.Right + "/" + saveButton.Left);
+            Check("最小窗口下时钟与倍速不重叠", clockLabel != null && firstSpeed != null && clockLabel.Right + 8 <= firstSpeed.Left,
+                clockLabel == null || firstSpeed == null ? "缺控件" : clockLabel.Right + "/" + firstSpeed.Left);
+            bool chipsInside = true;
+            for (int i = 0; i < chips.Count; i++)
+                if (chips[i].Left < 0 || chips[i].Top < 0 || chips[i].Right > chips[i].Parent.ClientSize.Width || chips[i].Bottom > chips[i].Parent.ClientSize.Height) chipsInside = false;
+            Check("最小窗口下九个入口均完整可见", chipsInside, null);
+            f.Size = normalSize;
+            Application.DoEvents();
+
+
             sb.AppendLine();
             sb.AppendLine("== 模拟操作 ==");
             GameState g = GetGame(f);
+            // 探针自己驱动游戏，随机出卡会把时间按停、把断言搅乱：后面单独挂卡验证
+            if (g != null) g.CardChance = 0;
             Check("初始游戏状态存在", g != null, null);
             if (g != null)
             {
@@ -175,6 +226,19 @@ namespace PigTycoon
                     if (grid.Rows.Count > 0)
                         Check("表格行显示品种", grid.Rows[0].Cells[1].Value != null && grid.Rows[0].Cells[1].Value.ToString() == "土猪",
                             grid.Rows[0].Cells[1].Value == null ? "null" : grid.Rows[0].Cells[1].Value.ToString());
+                    // 猪的表情要真落到表格里：状态列以这头猪的 Emoji 开头
+                    int emojiRows = 0;
+                    string emojiSample = "";
+                    for (int i = 0; i < grid.Rows.Count; i++)
+                    {
+                        object v = grid.Rows[i].Cells[5].Value;
+                        string s5 = v == null ? "" : v.ToString();
+                        Pig rp = grid.Rows[i].Tag as Pig;
+                        if (rp != null && s5.StartsWith(rp.Emoji)) emojiRows++;
+                        if (emojiSample.Length == 0) emojiSample = s5;
+                    }
+                    Check("表格状态列带猪的表情", emojiRows == grid.Rows.Count && emojiRows > 0,
+                        emojiRows + "/" + grid.Rows.Count + " 行，例：" + emojiSample);
                 }
             }
 
@@ -343,6 +407,112 @@ namespace PigTycoon
                 Check("收猪对话框可渲染", new System.IO.FileInfo(oshot).Length > 8000, oshot);
                 og.Close();
                 g.Offers.Clear();
+
+                // 生意对话框：代养 / 屠宰 / 冷链三块都要画出来
+                BusinessDialog biz = new BusinessDialog(g, null);
+                biz.CreateControl(); biz.Show(); Application.DoEvents();
+                Check("生意对话框打开", biz.IsHandleCreated, null);
+                Check("生意对话框列出三张卡", biz.CardCount == 3, biz.CardCount + " 张");
+                List<Label> bl = All<Label>(biz);
+                string bizText = "";
+                for (int i = 0; i < bl.Count; i++) bizText += bl[i].Text + "|";
+                Check("生意显示代养/屠宰/冷链", bizText.Contains("集团代养") && bizText.Contains("屠宰场") && bizText.Contains("冷链仓"), null);
+                string bshot2 = Shot(biz, "business.png");
+                Check("生意对话框可渲染", new System.IO.FileInfo(bshot2).Length > 8000, bshot2);
+                List<Button> bb = All<Button>(biz);
+                string btnText = "";
+                for (int i = 0; i < bb.Count; i++) btnText += bb[i].Text + "|";
+                Check("生意对话框有三个操作按钮", bb.Count >= 4 && btnText.Contains("代养") && btnText.Contains("屠宰场") && btnText.Contains("扩建"), btnText.Trim());
+                biz.Close();
+
+                // ---- 有人递了张纸：事件卡必须真的弹出选项，并且点一下就落地 ----
+                GameState cg = new GameState();
+                cg.Money = 50000;
+                cg.ChooseCard("netmon");
+                Check("事件卡能挂到手上", cg.PendingCard != null, cg.PendingCard == null ? "无" : cg.PendingCard.Title);
+                EventCardDialog cd = new EventCardDialog(cg, null);
+                cd.CreateControl(); cd.Show(); Application.DoEvents();
+                Check("事件卡对话框打开", cd.IsHandleCreated, null);
+                Check("事件卡列出选项", cd.ChoiceCount >= 2, cd.ChoiceCount + " 个");
+                List<Button> cb = All<Button>(cd);
+                string cardBtn = "";
+                for (int i = 0; i < cb.Count; i++) cardBtn += cb[i].Text + "|";
+                Check("事件卡按钮带金额", cardBtn.Contains("¥"), cardBtn.Replace("\r\n", " ").Trim());
+                string cshot = Shot(cd, "eventcard.png");
+                Check("事件卡对话框可渲染", new System.IO.FileInfo(cshot).Length > 8000, cshot);
+                cd.Close();
+                cg.ResolveCard(0);
+                Check("点完卡就落地", cg.PendingCard == null, cg.PendingCard == null ? "ok" : cg.PendingCard.Id);
+
+                // ---- 选址与环保：换一块地、建一套处理设施，两个对话框都得能开、能点 ----
+                GameState fg = new GameState();
+                fg.Money = 300000;
+                FarmDialog farmDlg = new FarmDialog(fg, null);
+                farmDlg.CreateControl(); farmDlg.Show(); Application.DoEvents();
+                Check("选址对话框打开", farmDlg.IsHandleCreated, null);
+                Check("选址对话框列出三块地", farmDlg.FarmCount == 3, farmDlg.FarmCount + " 块");
+                List<Label> fl = All<Label>(farmDlg);
+                string farmText = "";
+                for (int i = 0; i < fl.Count; i++) farmText += fl[i].Text + "|";
+                Check("地块卡写着三条乘数", farmText.Contains("饲料 ×") && farmText.Contains("长势 ×") && farmText.Contains("售价 ×"), null);
+                string fshot = Shot(farmDlg, "farm.png");
+                Check("选址对话框可渲染", new System.IO.FileInfo(fshot).Length > 8000, fshot);
+                farmDlg.Close();
+
+                ManureDialog md = new ManureDialog(fg, null);
+                md.CreateControl(); md.Show(); Application.DoEvents();
+                Check("环保对话框打开", md.IsHandleCreated, null);
+                Check("环保对话框列出四级设施", md.BuildCount == 4, md.BuildCount + " 级");
+                List<Label> ml = All<Label>(md);
+                string manureText = "";
+                for (int i = 0; i < ml.Count; i++) manureText += ml[i].Text + "|";
+                Check("环保对话框写着粪污与抽检", manureText.Contains("粪污") && manureText.Contains("抽检"), null);
+                string mshot = Shot(md, "manure.png");
+                Check("环保对话框可渲染", new System.IO.FileInfo(mshot).Length > 8000, mshot);
+                md.Close();
+
+                // ---- 防疫中心 ----
+                g.Money = 200000;
+                g.Disinfect = 0; g.Vaccine = 0; g.Suit = 0; g.TestKit = 0;
+                g.BioIsolate = false; g.BioLockdown = false;
+                EpidemicDialog ed = new EpidemicDialog(g, null);
+                ed.CreateControl(); ed.Show(); Application.DoEvents();
+                Check("防疫对话框打开", ed.IsHandleCreated, null);
+                ed.RefreshVisual();
+                Application.DoEvents();
+                Check("防疫对话框有操作按钮", ed.BtnCount >= 8, ed.BtnCount + " 个");
+                List<Label> el = All<Label>(ed);
+                string epiText = "";
+                for (int i = 0; i < el.Count; i++) epiText += el[i].Text + "|";
+                Check("防疫对话框列出四种物资", epiText.Contains("消毒药") && epiText.Contains("疫苗") && epiText.Contains("隔离服") && epiText.Contains("检测试剂"), null);
+                Check("防疫对话框列出防控设施", epiText.Contains("隔离栏") && epiText.Contains("封场围栏"), null);
+                string eshot = Shot(ed, "epidemic.png");
+                Check("防疫对话框可渲染", new System.IO.FileInfo(eshot).Length > 8000, eshot);
+
+                // 买物资 → 库存增加
+                string bw = g.BuySupply("disinfect");
+                Check("买消毒药成功", bw == null && g.Disinfect > 0, bw == null ? g.Disinfect.ToString("0") : bw);
+                string bv = g.BuySupply("vaccine");
+                Check("买疫苗成功", bv == null && g.Vaccine > 0, bv == null ? g.Vaccine.ToString("0") : bv);
+                ed.RefreshVisual();
+                Application.DoEvents();
+
+                // 疫情爆发 → 上报 → 声誉下降且疫情结束
+                g.StartEpidemic("探针");
+                Check("疫情爆发后有病种", g.Disease != null, g.Disease == null ? "无" : g.Disease.Name);
+                double repBefore = g.Reputation;
+                int pigsBefore = g.Pigs.Count;
+                string rp = g.ReportToAuthority();
+                Check("上报防疫部门成功", rp == null, rp);
+                Check("上报后疫情结束", !g.HasDisease, g.DiseaseId);
+                Check("上报后声誉下降", g.Reputation < repBefore, repBefore.ToString("0") + "→" + g.Reputation.ToString("0"));
+                Check("上报后存栏减少", g.Pigs.Count <= pigsBefore, pigsBefore + "→" + g.Pigs.Count);
+
+                ed.RefreshVisual();
+                Application.DoEvents();
+                string eshot2 = Shot(ed, "epidemic2.png");
+                Check("防疫对话框处置后可重绘", new System.IO.FileInfo(eshot2).Length > 8000, eshot2);
+                ed.Close();
             }
             catch (Exception ex)
             {
@@ -418,8 +588,57 @@ namespace PigTycoon
                 Check("窗口可渲染成图", false, ex.Message);
             }
 
-            f.Close();
-            f.Dispose();
+            // ---- 事件卡自动暂停：卡在手上时主窗体主动停表，翻完再自己接着走 ----
+            GameState kill = GetGame(f);
+            if (kill == null) kill = new GameState();
+            kill.Money = 30000;
+            kill.ChooseCard("netmon");
+            Application.DoEvents();
+            System.Threading.Thread.Sleep(700);   // 让计时器有机会把卡弹出来
+            Application.DoEvents();
+            System.Reflection.MethodInfo mt = typeof(MainForm).GetMethod("OnTick", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            if (mt != null) mt.Invoke(f, new object[] { null, EventArgs.Empty });
+            System.Reflection.FieldInfo cdf = typeof(MainForm).GetField("cardDlg", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            Check("出卡时游戏自动暂停", f.IsPausedForCard, f.IsPausedForCard ? "已暂停" : "在跑");
+            if (f.IsPausedForCard)
+            {
+                string clockBefore = Cfg.DayTime(kill.Ticks);
+                System.Threading.Thread.Sleep(800);
+                Application.DoEvents();
+                Check("暂停期间天数不走", Cfg.DayTime(kill.Ticks) == clockBefore, clockBefore + " → " + Cfg.DayTime(kill.Ticks));
+                kill.AutoResolveCard();   // 等于玩家在卡片里点了一个选项
+                // EventCardDialog 的选项逻辑：选完自己关窗，FormClosed 里把暂停放回去
+                object dlgNow = cdf == null ? null : cdf.GetValue(f);
+                if (dlgNow is Form && !((Form)dlgNow).IsDisposed) ((Form)dlgNow).Close();
+                Application.DoEvents();
+                System.Threading.Thread.Sleep(500);
+                Application.DoEvents();
+                Check("翻完卡自动继续", !f.IsPausedForCard, f.IsPausedForCard ? "还停着" : "已继续");
+            }
+
+            // ---- 关窗：卡还在手上（再挂一张）、对话框还开着，然后直接把主窗体关掉 ----
+            kill.ChooseCard("netmon");
+            EventCardDialog stray = new EventCardDialog(kill, null);
+            stray.CreateControl();
+            stray.Show(f);
+            Application.DoEvents();
+            Check("关窗前事件卡是主窗体的从属窗口", stray.Owner == f, stray.Owner == null ? "无主人" : "ok");
+            f.RunClosingForProbe();
+            Check("关窗后主窗体停止运行", !f.IsDisposed && !f.TimerRunning, !f.IsDisposed && !f.TimerRunning ? "计时器已停" : "还在跑");
+            Check("关窗时事件卡还没被硬拆（拆要等窗口真关掉）", !stray.IsDisposed, stray.IsDisposed ? "在 Closing 里就被拆了" : "ok");
+            Application.DoEvents();
+            if (!stray.IsDisposed)
+            {
+                try { stray.Close(); } catch (Exception) { }
+            }
+            try { stray.Dispose(); } catch (Exception) { }
+            try { f.Close(); } catch (Exception ex) { Check("关窗不抛异常", false, ex.Message); }
+            // 注意：不能先 IsDisposed 再读 Owner —— 对象已释放时读 Owner 会抛 ObjectDisposedException
+            Application.DoEvents();
+            bool strayGone = stray.IsDisposed || stray.Owner == null;
+            Check("真关窗后事件卡被收走", strayGone, stray.IsDisposed ? "已关闭" : "已脱离");
+            Check("主窗体已关闭", f.IsDisposed || !f.Visible, f.IsDisposed ? "已释放" : "已隐藏");
+            try { f.Dispose(); } catch (Exception ex) { Check("主窗体释放干净", false, ex.Message); }
 
             sb.AppendLine();
             sb.AppendLine("==================================");
@@ -460,6 +679,67 @@ namespace PigTycoon
         }
     }
 
+    // 真窗口冒烟：真的显示窗口、真的点关闭，验证关窗时序不会抛「访问已释放的对象」
+    public static class CloseSmoke
+    {
+        public static int Run(string outFile)
+        {
+            int fail = 0;
+            StringBuilder sb = new StringBuilder();
+            try { System.IO.File.Delete(SaveSystem.SavePath()); } catch (Exception) { }
+            // 关窗冒烟当场能看见异常；主探针不装这个处理器，异常要原样抛到主线程（不然会被吞掉）
+            Application.ThreadException += new System.Threading.ThreadExceptionEventHandler(delegate(object s, System.Threading.ThreadExceptionEventArgs e2)
+            {
+                fail++;
+                sb.AppendLine("  FAIL  关窗过程中抛异常  [" + e2.Exception.Message + "]");
+            });
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+
+            MainForm f = new MainForm();
+            f.Show();
+            Application.DoEvents();
+            System.Threading.Thread.Sleep(1200);   // 让计时器跑几拍、自动存档有机会触发
+            Application.DoEvents();
+
+            // 挂一张卡在手上，模拟「卡还没翻就关窗」
+            System.Reflection.FieldInfo gfi = typeof(MainForm).GetField("g", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            GameState st = gfi == null ? null : gfi.GetValue(f) as GameState;
+            if (st != null) { st.Money = 30000; st.ChooseCard("netmon"); }
+            Application.DoEvents();
+            System.Threading.Thread.Sleep(600);
+            Application.DoEvents();
+
+            sb.AppendLine("  关窗前: 待翻卡=" + (st != null && st.PendingCard != null ? st.PendingCard.Id : "无") + " 计时器=" + f.TimerRunning + " 卡片暂停=" + f.IsPausedForCard);
+            f.Close();
+            sb.AppendLine("  关窗后: 计时器=" + f.TimerRunning + " 卡片暂停=" + f.IsPausedForCard + " 窗体释放=" + f.IsDisposed);
+            Application.DoEvents();
+            System.Threading.Thread.Sleep(300);
+            Application.DoEvents();
+            if (fail == 0) sb.AppendLine("  PASS  关窗后计时器与卡片都没再碰窗体");
+            try { f.Dispose(); }
+            catch (Exception ex) { fail++; sb.AppendLine("  FAIL  窗体释放失败  [" + ex.Message + "]"); }
+            Application.DoEvents();
+            System.Threading.Thread.Sleep(200);
+            Application.DoEvents();
+
+            sb.AppendLine(fail == 0 ? "结论：关窗干净" : "结论：关窗有问题");
+            Console.WriteLine(sb.ToString());
+            if (outFile != null) System.IO.File.WriteAllText(outFile, sb.ToString(), new UTF8Encoding(true));
+            return fail == 0 ? 0 : 1;
+        }
+    }
+
+    internal static class CloseSmokeProgram
+    {
+        [STAThread]
+        static int Main(string[] args)
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            return CloseSmoke.Run(args.Length > 0 ? args[0] : null);
+        }
+    }
+
     internal static class UiProbeProgram
     {
         [STAThread]
@@ -467,6 +747,7 @@ namespace PigTycoon
         {
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            CrashHook.Install();   // 不装的话未捕获异常会悄悄写到 build\debug.log
             return UiProbe.Run(args.Length > 0 ? args[0] : null);
         }
     }

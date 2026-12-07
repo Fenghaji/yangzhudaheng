@@ -18,4 +18,5 @@ build/PigTest/
 *.user
 Thumbs.db
 desktop.ini
+*.log
 build/*.zip

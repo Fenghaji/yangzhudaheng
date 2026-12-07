@@ -11,6 +11,7 @@ namespace PigTycoon
         [STAThread]
         static int Main(string[] args)
         {
+            CrashHook.Install();   // 不装的话未捕获异常会悄悄写到 build\debug.log
             StringBuilder sb = new StringBuilder();
             int pass = 0, fail = 0;
             Action<string, bool, string> C = delegate(string n, bool ok, string d)
@@ -92,6 +93,15 @@ namespace PigTycoon
             g1.PurchaseDaysLeft = 4;
             g1.PurchaseMaxDays = 10;
             g1.StormDaysLeft = 2;
+            g1.Disinfect = 14.5;
+            g1.Vaccine = 6;
+            g1.Suit = 2;
+            g1.TestKit = 3;
+            g1.BioIsolate = true;
+            g1.BioLockdown = false;
+            g1.DiseaseId = "fmd";
+            g1.DiseaseDaysLeft = 3;
+            g1.DiseaseTotalDays = 5;
 
             double priceBefore = g1.MarketPrice;
             int reportsBefore = g1.Reports.Count;
@@ -120,6 +130,11 @@ namespace PigTycoon
             C("存档含收猪报价段", txt.Contains("[报价]"), null);
             C("存档含封路剩余", txt.Contains("封路剩余="), null);
             C("存档含采购单", txt.Contains("采购类型="), null);
+            C("存档含消毒药", txt.Contains("消毒药=14.5"), null);
+            C("存档含疫苗", txt.Contains("疫苗=6"), null);
+            C("存档含隔离栏", txt.Contains("隔离栏=1"), null);
+            C("存档含疫病病种", txt.Contains("疫病=fmd"), null);
+            C("存档含疫病天数", txt.Contains("疫病剩余=3"), null);
 
             int pigsBefore = g1.Pigs.Count;
             string firstPig = g1.Pigs[0].Name;
@@ -151,6 +166,10 @@ namespace PigTycoon
                 g2.Offers.Count >= 2 ? g2.Offers[1].TargetPrice.ToString("0.00") : "null");
             C("采购单被恢复", g2.PurchaseTypeId == purchaseBefore && g2.CurrentPurchaseType != null, g2.PurchaseTypeId);
             C("封路天数被恢复", g2.StormDaysLeft == 2, g2.StormDaysLeft + " 天");
+            C("防疫物资被恢复", Math.Abs(g2.Disinfect - 14.5) < 0.01 && Math.Abs(g2.Vaccine - 6) < 0.01 && Math.Abs(g2.Suit - 2) < 0.01 && Math.Abs(g2.TestKit - 3) < 0.01,
+                g2.Disinfect.ToString("0.#") + "/" + g2.Vaccine.ToString("0.#") + "/" + g2.Suit.ToString("0.#") + "/" + g2.TestKit.ToString("0.#"));
+            C("防控设施被恢复", g2.BioIsolate && !g2.BioLockdown, null);
+            C("疫病状态被恢复", g2.DiseaseId == "fmd" && g2.DiseaseDaysLeft == 3 && g2.Disease != null, g2.DiseaseId + " " + g2.DiseaseDaysLeft);
             f2.Close(); f2.Dispose();
             Application.DoEvents();
 

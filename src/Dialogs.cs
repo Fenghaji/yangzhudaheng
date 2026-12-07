@@ -25,8 +25,8 @@ namespace PigTycoon
             MaximizeBox = false;
             MinimizeBox = false;
             ShowInTaskbar = false;
-            BackColor = Color.FromArgb(20, 24, 21);
-            ForeColor = Color.FromArgb(223, 231, 219);
+            BackColor = DashboardPalette.Canvas;
+            ForeColor = DashboardPalette.Text;
             Font = new Font("Microsoft YaHei UI", 9.5f);
             DoubleBuffered = true;
 
@@ -35,15 +35,20 @@ namespace PigTycoon
             Body.FlowDirection = FlowDirection.TopDown;
             Body.WrapContents = false;
             Body.AutoScroll = true;
-            Body.Padding = new Padding(16, 12, 16, 8);
-            Body.BackColor = Color.FromArgb(20, 24, 21);
+            Body.Padding = new Padding(18, 14, 18, 10);
+            Body.BackColor = DashboardPalette.Canvas;
 
             Foot = new FlowLayoutPanel();
             Foot.Dock = DockStyle.Bottom;
             Foot.Height = 56;
             Foot.FlowDirection = FlowDirection.RightToLeft;
             Foot.Padding = new Padding(16, 10, 16, 10);
-            Foot.BackColor = Color.FromArgb(20, 24, 21);
+            Foot.BackColor = Color.FromArgb(24, 30, 26);
+            Foot.Paint += new PaintEventHandler(delegate(object s, PaintEventArgs e)
+            {
+                using (Pen line = new Pen(DashboardPalette.Border))
+                    e.Graphics.DrawLine(line, 0, 0, Foot.Width, 0);
+            });
 
             Controls.Add(Body);
             Controls.Add(Foot);
@@ -67,8 +72,13 @@ namespace PigTycoon
             Panel p = new Panel();
             p.Width = ContentWidth;
             p.Height = h;
-            p.BackColor = Color.FromArgb(29, 36, 32);
+            p.BackColor = DashboardPalette.Panel;
             p.Margin = new Padding(0, 0, 0, 8);
+            p.Paint += new PaintEventHandler(delegate(object s, PaintEventArgs e)
+            {
+                using (Pen edge = new Pen(DashboardPalette.Border))
+                    e.Graphics.DrawRectangle(edge, new Rectangle(0, 0, p.Width - 1, p.Height - 1));
+            });
             return p;
         }
 
@@ -91,11 +101,13 @@ namespace PigTycoon
             b.Location = new Point(x, y);
             b.Size = new Size(w, h);
             b.FlatStyle = FlatStyle.Flat;
-            b.FlatAppearance.BorderColor = Color.FromArgb(58, 70, 60);
+            b.FlatAppearance.BorderColor = DashboardPalette.Border;
             b.FlatAppearance.MouseOverBackColor = Color.FromArgb(52, 64, 54);
+            b.FlatAppearance.MouseDownBackColor = Color.FromArgb(65, 82, 68);
             b.BackColor = back;
             b.ForeColor = Color.FromArgb(230, 238, 226);
             b.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
+            b.Cursor = Cursors.Hand;
             b.Click += onClick;
             parent.Controls.Add(b);
             return b;
@@ -109,11 +121,13 @@ namespace PigTycoon
             b.Height = 34;
             b.Margin = new Padding(8, 0, 0, 0);
             b.FlatStyle = FlatStyle.Flat;
-            b.FlatAppearance.BorderColor = Color.FromArgb(58, 70, 60);
+            b.FlatAppearance.BorderColor = DashboardPalette.Border;
             b.FlatAppearance.MouseOverBackColor = Color.FromArgb(52, 64, 54);
-            b.BackColor = Color.FromArgb(33, 41, 35);
-            b.ForeColor = Color.FromArgb(223, 231, 219);
+            b.FlatAppearance.MouseDownBackColor = Color.FromArgb(65, 82, 68);
+            b.BackColor = DashboardPalette.PanelRaised;
+            b.ForeColor = DashboardPalette.Text;
             b.Font = new Font("Microsoft YaHei UI", 9f, FontStyle.Bold);
+            b.Cursor = Cursors.Hand;
             b.Click += onClick;
             Foot.Controls.Add(b);
             return b;
@@ -465,7 +479,7 @@ namespace PigTycoon
             Add("8  存档", "存档是同目录下的「养猪存档.txt」，纯文本，可以用记事本打开查看。");
             Add("9  繁殖", "栏里有成年公猪时，母猪有概率自己怀孕。也可以点「配种」手动指定一对，花 180 块钱立刻配上，6 天后产下 2-4 头仔猪。");
             Add("10 猪粮比", "「猪粮比」= 猪价 ÷ 料价，是行业看赚不赚钱的老指标。这里 4.6 以上有赚、3.8 以下就亏，低位别硬撑补栏。");
-            Add("11 疫情与防疫", "碰上疫情会连着 3~4 天扩散，越脏越容易传染。病猪掉膘、卖价砍半，拖久了会死。「全场防疫」按头打疫苗，30 天内不易染病。");
+            Add("11 疫情与防疫", "碰上疫情会连着 3~4 天扩散，越脏越容易传染。病猪掉膘、卖价砍半，拖久了会死。点表格上方的「防疫」：买消毒药/疫苗/隔离服/试剂，全场消毒、按头打疫苗、建隔离栏和封场围栏。真查出大病要选上报（按比例扑杀 + 补偿、掉声誉）还是自己压着（赌不被查到）。");
             Add("12 三段生长", "保育期长得慢、生长期最快、育肥后期越来越慢。120kg 的白猪约 20 天出栏；超重 15% 就不长肉，且每超 1kg 掉 1.2% 卖价。");
             Add("13 日报", "点表格上方的「日报」看每天的收入、支出、净利、出栏和产仔数，判断自己到底赚不赚。");
             Add("14 成就", "一共 15 个成就，达成时会飘字提示并记进日志。点表格上方的「成就」查看进度。");
@@ -544,10 +558,10 @@ namespace PigTycoon
         private Label body;
 
         public PigDialog(GameState g, Pig p, Action after)
-            : base(g, after, "猪只详情", 480, 400)
+            : base(g, after, "猪只详情", 480, 440)
         {
             P = p;
-            Body.Controls.Add(Line(p.Name + "（" + p.Breed + "，" + (p.Male ? "公" : "母") + "）", 13f, Color.FromArgb(232, 240, 228), true));
+            Body.Controls.Add(Line(p.Emoji + " " + p.Name + "（" + p.Breed + "，" + (p.Male ? "公" : "母") + "）", 13f, Color.FromArgb(232, 240, 228), true));
 
             Panel card = Card(96);
             Put(card, "体重", 16, 10, 9f, Color.FromArgb(150, 162, 150), false);
@@ -560,7 +574,7 @@ namespace PigTycoon
             Body.Controls.Add(card);
 
             body = Line("", 9.5f, Color.FromArgb(180, 190, 180), false);
-            body.Height = 96;
+            body.Height = 132;
             Body.Controls.Add(body);
 
             FootButton("卖出", delegate { DoSell(); });
@@ -575,6 +589,7 @@ namespace PigTycoon
             bar.Invalidate();
             string s = "健康 " + P.Health.ToString("0") + "    饥饿 " + P.Hunger.ToString("0") + "    日龄 " + P.AgeDays.ToString("0") + " 天\r\n";
             s += "状态 " + P.StatusText + (P.PregnantDaysLeft > 0 ? "（还有 " + P.PregnantDaysLeft.ToString("0.0") + " 天生产）" : "") + "\r\n";
+            s += "性格 " + P.TraitText + "    潜力 " + P.StarText + "\r\n";
             s += "当前估价 " + Cfg.Money(G.SellValue(P));
             body.Text = s;
         }
@@ -997,6 +1012,349 @@ namespace PigTycoon
         }
     }
 
+    // 生意：替集团代养（稳）和自己屠宰压冷库（险），两条路都吃各自的周期
+    // 选址：换一块地，换一种活法。三个乘数写在卡上，让玩家自己算这笔账
+    public class FarmDialog : DarkDialog
+    {
+        private Label top;
+        private List<Button> btns = new List<Button>();
+
+        public FarmDialog(GameState g, Action after)
+            : base(g, after, "选址 · 换一块地", 700, 600)
+        {
+            top = Line("", 9.2f, Color.FromArgb(242, 193, 78), true);
+            Body.Controls.Add(top);
+            Body.Controls.Add(Line("每块地都有自己的命：饲料贵贱、猪长得快慢、卖价高低、病多病少。搬家带不走猪和料，旧场也不能全折回来。",
+                8.6f, Color.FromArgb(160, 170, 160), false));
+
+            for (int i = 0; i < Cfg.Farms.Length; i++)
+            {
+                FarmInfo f = Cfg.Farms[i];
+                int idx = i;
+                Panel card = Card(124);
+                Put(card, f.Name, 20, 8, 10.5f, Color.FromArgb(232, 240, 228), true);
+                Label d = Put(card, f.Desc, 20, 34, 8.5f, Color.FromArgb(150, 162, 150), false);
+                d.AutoSize = false;
+                d.Width = ContentWidth - 420;
+                d.Height = 40;
+                Put(card, "饲料 ×" + f.FeedMul.ToString("0.00") + "   长势 ×" + f.GrowthMul.ToString("0.00")
+                    + "   售价 ×" + f.SellMul.ToString("0.00") + "   病情 ×" + f.DiseaseMul.ToString("0.00")
+                    + "   租金 ×" + f.UpkeepMul.ToString("0.00"), 20, 78, 8.8f, Color.FromArgb(111, 207, 123), true);
+
+                Button b = Button(card, "", ContentWidth - 316, 18, 296, 38, delegate { DoMove(idx); }, Color.FromArgb(46, 92, 52));
+                btns.Add(b);
+                Put(card, f.Hint, ContentWidth - 316, 64, 8.2f, Color.FromArgb(140, 150, 140), false);
+                Body.Controls.Add(card);
+            }
+
+            FootButton("关闭", delegate { Close(); });
+            UpdateAll();
+        }
+
+        public int FarmCount { get { return Cfg.Farms.Length; } }
+
+        private void DoMove(int i)
+        {
+            FarmInfo f = Cfg.Farms[i];
+            if (f.Id == G.FarmId) return;
+            if (MessageBox.Show(this, "搬到「" + f.Name + "」要 " + Cfg.Money(f.Price) + "（旧场折回 " + Cfg.Money(G.FarmMoveCost)
+                + "）。栏里的猪、料仓、冷库都带不走，确定搬吗？", "搬家", MessageBoxButtons.OKCancel) != DialogResult.OK) return;
+            string err = G.MoveFarm(f.Id);
+            if (err != null) { Warn(err); return; }
+            UpdateAll();
+            Changed();
+        }
+
+        private void UpdateAll()
+        {
+            top.Text = "现金 " + Cfg.Money(G.Money) + "   现在站在「" + G.Farm.Name + "」"
+                + (G.Settled ? "" : "（头一茬猪还在认门，" + G.SettleDays.ToString("0") + "/" + Cfg.MoveSettleDays.ToString("0") + " 天）");
+            for (int i = 0; i < Cfg.Farms.Length; i++)
+            {
+                FarmInfo f = Cfg.Farms[i];
+                if (f.Id == G.FarmId)
+                {
+                    btns[i].Text = "当前所在地";
+                    btns[i].Enabled = false;
+                    continue;
+                }
+                double need = f.Price - G.FarmMoveCost;
+                if (need < 0) need = 0;
+                btns[i].Text = need <= 0 ? "搬家（倒找钱）" : "搬家 " + Cfg.Money(need);
+                btns[i].Enabled = G.Money >= need && !G.Stopped;
+            }
+        }
+    }
+
+    // 环保：粪污库存与处理设施。抽检不是月考，是随时可能来的
+    public class ManureDialog : DarkDialog
+    {
+        private Label top;
+        private Label[] lvs = new Label[4];
+        private Button[] btns = new Button[4];
+
+        public ManureDialog(GameState g, Action after)
+            : base(g, after, "粪污处理与环保", 680, 580)
+        {
+            top = Line("", 9.2f, Color.FromArgb(242, 193, 78), true);
+            Body.Controls.Add(top);
+            Body.Controls.Add(Line("粪是天天在产的。排放超过设施能处理的量，就等于是把罚款单攒着——下一次抽检不知道哪天来。",
+                8.6f, Color.FromArgb(160, 170, 160), false));
+
+            for (int k = 0; k < 4; k++)
+            {
+                int kind = k;
+                Panel card = Card(78);
+                Put(card, Cfg.ManureName[kind], 20, 8, 10.5f, Color.FromArgb(232, 240, 228), true);
+                Put(card, Cfg.ManureDesc[kind] + "  ·  能处理 " + CapOf(kind).ToString("0") + " 头猪的粪污", 20, 34, 8.5f,
+                    Color.FromArgb(140, 150, 140), false);
+                lvs[kind] = Put(card, "", 20, 54, 8.5f, Color.FromArgb(111, 207, 123), true);
+                btns[kind] = Button(card, "建", ContentWidth - 170, 20, 150, 36, delegate { DoBuild(kind); }, Color.FromArgb(46, 92, 52));
+                Body.Controls.Add(card);
+            }
+
+            FootButton("关闭", delegate { Close(); });
+            UpdateAll();
+        }
+
+        public int BuildCount { get { return 4; } }
+
+        private double CapOf(int kind)
+        {
+            if (kind == 0) return Cfg.ManureCapDump;
+            if (kind == 1) return Cfg.ManureCapCompost;
+            if (kind == 2) return Cfg.ManureCapSeparate;
+            return Cfg.ManureCapBiogas;
+        }
+
+        private void DoBuild(int kind)
+        {
+            if (G.ManureLv != kind) { Warn("要一级一级地建，先把前一级立起来"); return; }
+            string err = G.UpgradeManure();
+            if (err != null) { Warn(err); return; }
+            UpdateAll();
+            Changed();
+        }
+
+        private void UpdateAll()
+        {
+            string state = G.ManureOverload
+                ? "粪污已超标 ×" + G.ManureOver.ToString("0.0") + "，抽检还有 " + G.CheckDaysLeft + " 天"
+                : "粪污处理得过来";
+            top.Text = "现金 " + Cfg.Money(G.Money) + "   现存粪污 " + G.Manure.ToString("0") + " 公斤   " + state;
+            if (G.Stopped) top.Text += "   停产整顿 " + G.StopDaysLeft + " 天";
+            for (int k = 0; k < 4; k++)
+            {
+                if (k < G.ManureLv)
+                {
+                    lvs[k].Text = "已建成";
+                    btns[k].Text = "已建";
+                    btns[k].Enabled = false;
+                }
+                else if (k == G.ManureLv)
+                {
+                    lvs[k].Text = "下一级";
+                    btns[k].Text = "建 " + Cfg.Money(Cfg.ManurePrice[k]);
+                    btns[k].Enabled = G.Money >= Cfg.ManurePrice[k];
+                }
+                else
+                {
+                    lvs[k].Text = "需要先建上一级";
+                    btns[k].Text = "未解锁";
+                    btns[k].Enabled = false;
+                }
+            }
+        }
+    }
+
+    public class BusinessDialog : DarkDialog
+    {
+        private Label money;
+        private Label[] vals = new Label[3];
+        private Button[] btns = new Button[3];
+
+        public BusinessDialog(GameState g, Action after)
+            : base(g, after, "生意", 660, 560)
+        {
+            money = Line("", 9.5f, Color.FromArgb(242, 193, 78), true);
+            Body.Controls.Add(money);
+            Body.Controls.Add(Line("两种赚钱的法子：替集团代养拿固定代养费，或者自己开屠宰场把猪变成白条，等肉价好的时候出手。",
+                8.8f, Color.FromArgb(160, 170, 160), false));
+
+            string[] desc = new string[]
+            {
+                "按栏里存栏每天结代养费，猪长到均重集团直接拉走，稳但薄",
+                "把达标的猪屠宰成白条进冷库，多一道加工钱，但得自己赌行情",
+                "冷库越大能压的货越多，压得越多赌得越大"
+            };
+            for (int i = 0; i < 3; i++)
+            {
+                int k = i;
+                Panel card = Card(96);
+                Put(card, Title(k), 20, 8, 10.5f, Color.FromArgb(232, 240, 228), true);
+                Put(card, desc[k], 20, 32, 8.5f, Color.FromArgb(140, 150, 140), false);
+                vals[k] = Put(card, "", 20, 54, 8.8f, Color.FromArgb(111, 207, 123), true);
+                btns[k] = Button(card, "…", ContentWidth - 180, 30, 160, 38, delegate { Do(k); }, Color.FromArgb(46, 92, 52));
+                Body.Controls.Add(card);
+            }
+
+            FootButton("关闭", delegate { Close(); });
+            UpdateAll();
+        }
+
+        // UiProbe 用来确认三张卡片都在
+        public int CardCount { get { return 3; } }
+
+        private string Title(int k)
+        {
+            if (k == 0) return G.Contracted ? "集团代养  ·  合同进行中" : "集团代养";
+            if (k == 1) return G.SlaughterLv > 0 ? "自营屠宰场  ·  Lv." + G.SlaughterLv : "自营屠宰场";
+            return "冷链仓  ·  能装 " + G.ColdCap.ToString("0") + " 公斤";
+        }
+
+        private void Do(int k)
+        {
+            string err = null;
+            if (k == 0)
+            {
+                if (G.Contracted) { BreakContractWithConfirm(); return; }
+                err = G.StartContract();
+            }
+            else if (k == 1)
+            {
+                err = G.Butcher(G.ButcherReadyCount);
+            }
+            else
+            {
+                if (G.ColdKg > 1) err = G.SellCold(G.ColdKg);
+                else err = G.UpgradeCold();
+            }
+            if (err != null) { Warn(err); return; }
+            UpdateAll();
+            Changed();
+        }
+
+        private void BreakContractWithConfirm()
+        {
+            DialogResult r = MessageBox.Show(this, "现在毁约会掉 6 点声誉，这一期的代养费也拿不到，确定吗？", "毁约",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+            if (r != DialogResult.Yes) return;
+            G.BreakContract();
+            UpdateAll();
+            Changed();
+        }
+
+        private void UpdateAll()
+        {
+            money.Text = "现金 " + Cfg.Money(G.Money);
+
+            if (G.Contracted)
+                vals[0].Text = "剩 " + G.ContractDaysLeft + " 天 · 每天 " + Cfg.Money2(G.ContractDaily) + " · 已收 " + Cfg.Money(G.ContractPaid);
+            else
+                vals[0].Text = "声誉 " + G.Reputation.ToString("0") + "/" + Cfg.ContractRepMin + " · 每头每天 " + Cfg.Money2(Cfg.ContractBase);
+
+            if (G.SlaughterLv > 0)
+                vals[1].Text = "能杀 " + G.ButcherReadyCount + " 头 · 白条 " + G.ColdLeft.ToString("0") + " 公斤还能进";
+            else
+                vals[1].Text = "还没建屠宰场";
+
+            vals[2].Text = "库存 " + G.ColdKg.ToString("0") + " 公斤 · 每公斤 " + Cfg.Money2(G.ColdPricePerKg) + " · 值 " + Cfg.Money(G.ColdValue);
+
+            if (G.Contracted) btns[0].Text = "毁约";
+            else btns[0].Text = "接下代养";
+            btns[0].Enabled = G.Contracted || G.Reputation >= Cfg.ContractRepMin;
+
+            if (G.SlaughterLv <= 0) { btns[1].Text = "先建屠宰场"; btns[1].Enabled = false; }
+            else { btns[1].Text = "宰 " + G.ButcherReadyCount + " 头"; btns[1].Enabled = G.ButcherReadyCount > 0 && G.ColdLeft > 1; }
+
+            if (G.ColdKg > 1) { btns[2].Text = "全部出货"; btns[2].Enabled = true; }
+            else if (G.SlaughterLv >= Cfg.ColdPrice.Length) { btns[2].Text = "已满级"; btns[2].Enabled = false; }
+            else { btns[2].Text = "扩建 " + Cfg.Money(G.ColdUpgradePrice); btns[2].Enabled = G.Money >= G.ColdUpgradePrice; }
+        }
+    }
+
+    public class EventCardDialog : DarkDialog
+    {
+        private Panel card;
+        private Label body;
+        private List<Button> choices = new List<Button>();
+
+        public EventCardDialog(GameState g, Action after)
+            : base(g, after, "有人递了张纸", 600, 470)
+        {
+            body = Line("", 9.2f, Color.FromArgb(190, 200, 188), false);
+            body.Height = 120;
+            Body.Controls.Add(body);
+
+            card = new Panel();
+            card.Width = ContentWidth;
+            card.Height = 10;
+            card.BackColor = Color.FromArgb(20, 24, 21);
+            Body.Controls.Add(card);
+
+            FootButton("先放着", delegate { Close(); });
+            Fill();
+        }
+
+        // UiProbe 用来核对：这一张卡有几个选项
+        public int ChoiceCount { get { return choices.Count; } }
+        public string TitleText { get { return G.PendingCard == null ? "" : G.PendingCard.Title; } }
+
+        private int RowHeight(int count)
+        {
+            int h = ContentWidth / count;
+            return h > 132 ? 132 : h;
+        }
+
+        private void Fill()
+        {
+            EventCard c = G.PendingCard;
+            if (c == null) { body.Text = "眼下没有要拍板的事。"; return; }
+            body.Text = c.Body;
+            card.SuspendLayout();
+            card.Controls.Clear();
+            choices.Clear();
+
+            int n = c.Choices.Length;
+            int gap = 8;
+            int w = (ContentWidth - gap * (n - 1)) / n;
+            int h = RowHeight(n);
+            // 一张纸，几处签名：选项并排摆在下面，代价写在按钮和注释上
+            for (int i = 0; i < n; i++)
+            {
+                EventChoice ch = c.Choices[i];
+                int idx = i;
+                string money = MoneyText(ch);
+                string label = ch.Label + (money == "" ? "" : "\r\n" + money);
+                Button b = Button(card, label, i * (w + gap), 0, w, h,
+                    delegate { G.ResolveCard(idx); Changed(); Close(); },
+                    Color.FromArgb(33, 60, 44));
+                choices.Add(b);
+
+                string note = ch.Detail;
+                if (ch.Rep != 0) note += "，" + (ch.Rep > 0 ? "声誉 +" : "声誉 ") + ch.Rep.ToString("0.0");
+                if (ch.EventDays > 0) note += "，持续 " + ch.EventDays + " 天";
+                if (ch.Vaccine > 0) note += "，疫苗 +" + ch.Vaccine;
+                if (ch.Clean != 0) note += "，清洁 " + (ch.Clean > 0 ? "+" : "") + ch.Clean.ToString("0");
+                if (ch.Epidemic != null) note += "，疫情风险";
+                Label nl = Put(card, note, i * (w + gap), h - 34, 8.2f, Color.FromArgb(150, 162, 150), false);
+                nl.AutoSize = false;
+                nl.Width = w;
+                nl.Height = 30;
+            }
+            card.Height = h;
+            card.ResumeLayout();
+        }
+
+        private string MoneyText(EventChoice c)
+        {
+            double gain = G.ChoiceGain(c);
+            if (gain > 0) return "约 +" + Cfg.Money(gain);
+            if (c.Money < 0) return "-" + Cfg.Money(-c.Money);
+            return "";
+        }
+    }
+
     public class AchievementDialog : DarkDialog
     {
         public AchievementDialog(GameState g, Action after)
@@ -1102,6 +1460,215 @@ namespace PigTycoon
             l.Width = 96;
             l.Height = 18;
             l.TextAlign = ContentAlignment.MiddleRight;
+        }
+    }
+
+    public class EpidemicDialog : DarkDialog
+    {
+        private Panel content;
+        private Label hint;
+        private int btnCount = 0;
+
+        public EpidemicDialog(GameState g, Action after)
+            : base(g, after, "防疫", 700, 660)
+        {
+            Body.Controls.Add(Line("防疫与处置", 13f, Color.FromArgb(232, 150, 120), true));
+            Body.Controls.Add(Line("防疫是要花钱的：药、疫苗、隔离服、试剂都得买，但真出事时它们决定你倒几头。",
+                8.8f, Color.FromArgb(160, 170, 160), false));
+
+            hint = Line("", 9f, Color.FromArgb(150, 162, 150), false);
+            Body.Controls.Add(hint);
+
+            content = new Panel();
+            content.Width = ContentWidth;
+            content.Height = 10;
+            content.BackColor = Color.FromArgb(20, 24, 21);
+            Body.Controls.Add(content);
+
+            FootButton("关闭", delegate { Close(); });
+            Fill();
+        }
+
+        public int BtnCount { get { return btnCount; } }
+        public string HintText { get { return hint == null ? "" : hint.Text; } }
+
+        public void RefreshVisual() { Fill(); }
+
+        private Panel Accent(int h, Color c)
+        {
+            Panel p = Card(h);
+            p.Paint += delegate(object s, PaintEventArgs e)
+            {
+                using (SolidBrush b = new SolidBrush(c)) e.Graphics.FillRectangle(b, new Rectangle(0, 0, 4, p.Height));
+            };
+            return p;
+        }
+
+        private void Fill()
+        {
+            content.SuspendLayout();
+            content.Controls.Clear();
+            btnCount = 0;
+            int y = 0;
+
+            DiseaseType d = G.Disease;
+            if (d != null)
+            {
+                Panel card = Accent(108, Color.FromArgb(232, 120, 105));
+                card.Location = new Point(0, y);
+                content.Controls.Add(card);
+                Put(card, "正在进行：" + d.Name, 14, 10, 10.5f, Color.FromArgb(240, 140, 120), true);
+                Put(card, "还要拖 " + G.DiseaseDaysLeft + " / " + G.DiseaseTotalDays + " 天 · 病死率 " + (d.KillRate * 100).ToString("0") + "% · 扩散 ×" + d.Spread.ToString("0.0"),
+                    190, 12, 8.6f, Color.FromArgb(200, 170, 160), false);
+                Put(card, d.Desc, 14, 34, 8.6f, Color.FromArgb(170, 178, 168), false);
+                int sick = 0;
+                for (int i = 0; i < G.Pigs.Count; i++) if (G.Pigs[i].Sick) sick++;
+                Put(card, "栏里 " + G.Pigs.Count + " 头，其中 " + sick + " 头已经发病。上报：扑杀病猪并按比例处理同栏，补偿 " + Cfg.Money(d.PayPerPig) + "/头，声誉 -" + Cfg.ReportRepLoss.ToString("0"),
+                    14, 56, 8.4f, Color.FromArgb(200, 178, 168), false);
+
+                Button(card, "上报防疫部门", ContentWidth - 316, 70, 140, 30,
+                    delegate
+                    {
+                        string err = G.ReportToAuthority();
+                        if (err != null) { Warn(err); return; }
+                        Changed(); Fill();
+                    }, Color.FromArgb(40, 62, 48));
+                btnCount++;
+                Button(card, "自己处理", ContentWidth - 168, 70, 140, 30,
+                    delegate
+                    {
+                        string err = G.HandleInHouse();
+                        if (err != null) { Warn(err); return; }
+                        Changed(); Fill();
+                    }, Color.FromArgb(72, 52, 40));
+                btnCount++;
+                y += card.Height + 8;
+            }
+            else if (G.CoverupDaysLeft > 0)
+            {
+                Panel card = Accent(56, Color.FromArgb(240, 176, 96));
+                card.Location = new Point(0, y);
+                content.Controls.Add(card);
+                Put(card, "瞒报观察期：还剩 " + G.CoverupDaysLeft + " 天", 14, 8, 10f, Color.FromArgb(240, 176, 96), true);
+                Put(card, "这几天检疫人员随时可能上门，被查到就是罚款加声誉，猪照样得处理。", 14, 32, 8.6f, Color.FromArgb(170, 178, 168), false);
+                y += card.Height + 8;
+            }
+
+            if (G.LockdownDaysLeft > 0)
+            {
+                Panel card = Accent(50, Color.FromArgb(126, 168, 224));
+                card.Location = new Point(0, y);
+                content.Controls.Add(card);
+                Put(card, "封场中，还剩 " + G.LockdownDaysLeft + " 天", 14, 6, 9.5f, Color.FromArgb(126, 168, 224), true);
+                Put(card, "外来车人一律不进，扩散降得很低，但收猪的也别来了。", 14, 28, 8.5f, Color.FromArgb(165, 175, 165), false);
+                y += card.Height + 8;
+            }
+
+            Panel sup = Card(158);
+            sup.Location = new Point(0, y);
+            content.Controls.Add(sup);
+            Put(sup, "防疫物资", 14, 8, 10f, Color.FromArgb(126, 168, 224), true);
+            for (int i = 0; i < Cfg.Supplies.Length; i++)
+            {
+                SupplyType st = Cfg.Supplies[i];
+                int x = 14 + (i % 2) * 300;
+                int yy = 32 + (i / 2) * 38;
+                double have = G.SupplyCount(st.Id);
+                Color c = have <= 0 ? Color.FromArgb(200, 130, 115) : Color.FromArgb(205, 218, 205);
+                Put(sup, st.Name + "  " + have.ToString("0.#") + " 份", x, yy + 4, 9f, c, false);
+                Button(sup, "买 " + st.PackSize.ToString("0") + " 份", x + 118, yy, 148, 26,
+                    delegate
+                    {
+                        string err = G.BuySupply(st.Id);
+                        if (err != null) { Warn(err); return; }
+                        Changed(); Fill();
+                    }, Color.FromArgb(33, 41, 35));
+                btnCount++;
+            }
+            Put(sup, "消毒药每次全场用 4 份 · 疫苗按头打 · 封场要 4 套隔离服 · 试剂用于抽检",
+                14, 116, 8.2f, Color.FromArgb(140, 150, 140), false);
+            y += sup.Height + 8;
+
+            Panel fac = Card(96);
+            fac.Location = new Point(0, y);
+            content.Controls.Add(fac);
+            Put(fac, "防控设施", 14, 8, 10f, Color.FromArgb(111, 207, 123), true);
+            Put(fac, G.BioIsolate ? "✔ 隔离栏：病猪单独关，扩散 ×0.65" : "✘ 没有隔离栏：病猪和好猪挨着，会多传一轮",
+                14, 32, 8.8f, G.BioIsolate ? Color.FromArgb(150, 205, 165) : Color.FromArgb(200, 150, 140), false);
+            if (!G.BioIsolate)
+            {
+                Button(fac, "建隔离栏 " + Cfg.Money(Cfg.BioIsolatePrice), ContentWidth - 172, 28, 160, 28,
+                    delegate
+                    {
+                        string err = G.BuyBioFacility(1);
+                        if (err != null) { Warn(err); return; }
+                        Changed(); Fill();
+                    }, Color.FromArgb(33, 41, 35));
+                btnCount++;
+            }
+            Put(fac, G.BioLockdown ? "✔ 封场围栏：可以随时封场，扩散 ×0.45" : "✘ 没有封场围栏：出事了想封也封不住",
+                14, 60, 8.8f, G.BioLockdown ? Color.FromArgb(150, 205, 165) : Color.FromArgb(200, 150, 140), false);
+            if (!G.BioLockdown)
+            {
+                Button(fac, "建封场围栏 " + Cfg.Money(Cfg.BioLockdownPrice), ContentWidth - 172, 56, 160, 28,
+                    delegate
+                    {
+                        string err = G.BuyBioFacility(2);
+                        if (err != null) { Warn(err); return; }
+                        Changed(); Fill();
+                    }, Color.FromArgb(33, 41, 35));
+                btnCount++;
+            }
+            y += fac.Height + 8;
+
+            Panel act = Card(60);
+            act.Location = new Point(0, y);
+            content.Controls.Add(act);
+            Put(act, "日常防控", 14, 6, 9.5f, Color.FromArgb(232, 193, 78), true);
+            Button(act, "全场消毒 4 份", 14, 28, 152, 26,
+                delegate
+                {
+                    string err = G.DisinfectFarm();
+                    if (err != null) { Warn(err); return; }
+                    Changed(); Fill();
+                }, Color.FromArgb(33, 41, 35));
+            btnCount++;
+            Button(act, "全场免疫 按头扣", 174, 28, 160, 26,
+                delegate
+                {
+                    string err = G.VaccinateAll();
+                    if (err != null) { Warn(err); return; }
+                    Changed(); Fill();
+                }, Color.FromArgb(33, 41, 35));
+            btnCount++;
+            Button(act, "封场 5 天", 342, 28, 120, 26,
+                delegate
+                {
+                    string err = G.Lockdown();
+                    if (err != null) { Warn(err); return; }
+                    Changed(); Fill();
+                }, Color.FromArgb(33, 41, 35));
+            btnCount++;
+            y += act.Height + 8;
+
+            Panel st2 = Card(46);
+            st2.Location = new Point(0, y);
+            content.Controls.Add(st2);
+            Put(st2, "累计：上报 " + G.ReportedCount + " 次 · 扑杀 " + G.CulledCount + " 头 · 被查处 " + G.CoverupCaught + " 次 · 补偿 " + Cfg.Money(G.TotalCullPay) + " · 罚款 " + Cfg.Money(G.TotalFine),
+                14, 12, 8.6f, Color.FromArgb(160, 170, 160), false);
+            y += st2.Height + 8;
+
+            if (d != null) { hint.Text = "疫情还没结束，处置越快损失越小"; hint.ForeColor = Color.FromArgb(240, 150, 130); }
+            else if (G.CoverupDaysLeft > 0) { hint.Text = "正压着，祈祷别被查到"; hint.ForeColor = Color.FromArgb(240, 176, 96); }
+            else
+            {
+                int need = G.Pigs.Count > 0 ? (int)Math.Max(0, G.Pigs.Count - G.Vaccine) : 0;
+                hint.Text = need > 0 ? "栏里还有 " + need + " 头没打疫苗" : "眼下猪场干净，物资备着防患于未然";
+                hint.ForeColor = Color.FromArgb(150, 205, 170);
+            }
+
+            content.Height = y > 10 ? y : 10;
+            content.ResumeLayout();
         }
     }
 }

@@ -6,10 +6,35 @@ using System.Windows.Forms;
 
 namespace PigTycoon
 {
+    internal static class DashboardPalette
+    {
+        public static readonly Color Canvas = Color.FromArgb(20, 24, 21);
+        public static readonly Color Panel = Color.FromArgb(29, 36, 32);
+        public static readonly Color PanelRaised = Color.FromArgb(33, 41, 35);
+        public static readonly Color Text = Color.FromArgb(223, 231, 219);
+        public static readonly Color Muted = Color.FromArgb(138, 150, 140);
+        public static readonly Color Positive = Color.FromArgb(111, 207, 123);
+        public static readonly Color Opportunity = Color.FromArgb(242, 193, 78);
+        public static readonly Color Risk = Color.FromArgb(232, 120, 105);
+        public static readonly Color Primary = Color.FromArgb(126, 168, 224);
+        public static readonly Color Secondary = Color.FromArgb(150, 140, 190);
+        public static readonly Color Border = Color.FromArgb(50, 63, 53);
+
+        public static Color Blend(Color from, Color to, double amount)
+        {
+            if (amount < 0) amount = 0;
+            if (amount > 1) amount = 1;
+            return Color.FromArgb(
+                (int)(from.R + (to.R - from.R) * amount),
+                (int)(from.G + (to.G - from.G) * amount),
+                (int)(from.B + (to.B - from.B) * amount));
+        }
+    }
+
     public class BarPanel : Control
     {
         public double Value;
-        public Color FillColor = Color.FromArgb(111, 207, 123);
+        public Color FillColor = DashboardPalette.Positive;
         public Color TrackColor = Color.FromArgb(38, 46, 40);
 
         public BarPanel()
@@ -21,7 +46,7 @@ namespace PigTycoon
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics gfx = e.Graphics;
-            gfx.Clear(Parent == null ? Color.FromArgb(20, 24, 21) : Parent.BackColor);
+            gfx.Clear(Parent == null ? DashboardPalette.Canvas : Parent.BackColor);
             Rectangle r = new Rectangle(0, 0, Width, Height - 1);
             using (SolidBrush tb = new SolidBrush(TrackColor)) gfx.FillRectangle(tb, r);
             double v = Value;
@@ -39,13 +64,13 @@ namespace PigTycoon
     public class SparkPanel : Control
     {
         public List<double> Values = new List<double>();
-        public Color LineColor = Color.FromArgb(126, 168, 224);
+        public Color LineColor = DashboardPalette.Primary;
         public Color FillColor = Color.FromArgb(28, 42, 38);
 
         public SparkPanel()
         {
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.AllPaintingInWmPaint, true);
-            BackColor = Color.FromArgb(29, 36, 32);
+            BackColor = DashboardPalette.Panel;
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -105,12 +130,13 @@ namespace PigTycoon
     {
         public Label Cap;
         public Label Val;
-        public Color AccentColor = Color.FromArgb(111, 207, 123);
+        public Color AccentColor = DashboardPalette.Positive;
+        public bool Highlight;
 
         public StatCard(string caption)
         {
-            BackColor = Color.FromArgb(29, 36, 32);
-            Height = 56;
+            BackColor = DashboardPalette.Panel;
+            Height = 54;
             Margin = new Padding(0, 0, 0, 4);
             Cap = new Label();
             Cap.Text = caption;
@@ -118,18 +144,20 @@ namespace PigTycoon
             Cap.BackColor = Color.Transparent;
             Cap.Font = new Font("Microsoft YaHei UI", 8.5f);
             Cap.AutoSize = false;
+            Cap.AutoEllipsis = true;
             Cap.Dock = DockStyle.Top;
             Cap.Height = 18;
-            Cap.Padding = new Padding(12, 4, 0, 0);
+            Cap.Padding = new Padding(12, 4, 8, 0);
             Val = new Label();
             Val.Text = "-";
-            Val.ForeColor = Color.FromArgb(223, 231, 219);
+            Val.ForeColor = DashboardPalette.Text;
             Val.BackColor = Color.Transparent;
             Val.Font = new Font("Microsoft YaHei UI", 13f, FontStyle.Bold);
             Val.AutoSize = false;
+            Val.AutoEllipsis = true;
             Val.Dock = DockStyle.Fill;
             Val.TextAlign = ContentAlignment.MiddleLeft;
-            Val.Padding = new Padding(12, 0, 0, 4);
+            Val.Padding = new Padding(12, 0, 8, 4);
             Controls.Add(Val);
             Controls.Add(Cap);
             SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
@@ -138,41 +166,117 @@ namespace PigTycoon
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
-            using (SolidBrush b = new SolidBrush(AccentColor))
+            Color accent = AccentColor == Color.Empty ? DashboardPalette.Positive : AccentColor;
+            if (Highlight)
+            {
+                using (SolidBrush glow = new SolidBrush(DashboardPalette.Blend(BackColor, accent, 0.12)))
+                    e.Graphics.FillRectangle(glow, new Rectangle(4, 0, Width - 4, Height - 1));
+            }
+            using (SolidBrush b = new SolidBrush(accent))
                 e.Graphics.FillRectangle(b, new Rectangle(0, 0, 4, Height));
-            using (Pen p = new Pen(Color.FromArgb(47, 59, 49)))
-                e.Graphics.DrawLine(p, 5, Height - 1, Width - 1, Height - 1);
+            using (Pen p = new Pen(DashboardPalette.Blend(DashboardPalette.Border, accent, Highlight ? 0.48 : 0.20)))
+                e.Graphics.DrawRectangle(p, new Rectangle(0, 0, Width - 1, Height - 1));
         }
     }
 
     public class ActionButton : Button
     {
-        public Color AccentColor = Color.FromArgb(111, 207, 123);
+        public Color AccentColor = DashboardPalette.Positive;
+        public string Description;
+        private Color baseBackColor;
+        private bool hovering;
+        private bool pressed;
+        private readonly Font titleFont = new Font("Microsoft YaHei UI", 9.5f, FontStyle.Bold);
+        private readonly Font detailFont = new Font("Microsoft YaHei UI", 8f, FontStyle.Regular);
 
         public ActionButton()
         {
             FlatStyle = FlatStyle.Flat;
-            FlatAppearance.BorderSize = 1;
+            FlatAppearance.BorderSize = 0;
             Cursor = Cursors.Hand;
+            baseBackColor = DashboardPalette.Panel;
+            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.ResizeRedraw, true);
             MouseEnter += new EventHandler(delegate(object s, EventArgs e)
             {
-                BackColor = Color.FromArgb(43, 55, 45);
+                if (!Enabled) return;
+                if (!hovering) baseBackColor = BackColor;
+                hovering = true;
+                BackColor = DashboardPalette.Blend(baseBackColor, AccentColor, 0.16);
                 Invalidate();
             });
             MouseLeave += new EventHandler(delegate(object s, EventArgs e)
             {
-                BackColor = Color.FromArgb(29, 36, 32);
+                hovering = false;
+                pressed = false;
+                BackColor = Enabled ? baseBackColor : DashboardPalette.Blend(baseBackColor, DashboardPalette.Canvas, 0.35);
+                Invalidate();
+            });
+            EnabledChanged += new EventHandler(delegate(object s, EventArgs e)
+            {
+                Cursor = Enabled ? Cursors.Hand : Cursors.Default;
+                if (!Enabled)
+                {
+                    hovering = false;
+                    pressed = false;
+                    baseBackColor = BackColor;
+                    BackColor = DashboardPalette.Blend(baseBackColor, DashboardPalette.Canvas, 0.35);
+                }
+                else BackColor = baseBackColor;
                 Invalidate();
             });
         }
 
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (Enabled && e.Button == MouseButtons.Left)
+            {
+                pressed = true;
+                BackColor = DashboardPalette.Blend(baseBackColor, DashboardPalette.Canvas, 0.24);
+                Invalidate();
+            }
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            pressed = false;
+            if (Enabled && hovering) BackColor = DashboardPalette.Blend(baseBackColor, AccentColor, 0.16);
+            Invalidate();
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
-            base.OnPaint(e);
-            using (SolidBrush b = new SolidBrush(AccentColor))
-                e.Graphics.FillRectangle(b, new Rectangle(0, 5, 4, Height - 10));
-            using (Pen p = new Pen(Color.FromArgb(50, 63, 53)))
-                e.Graphics.DrawRectangle(p, new Rectangle(0, 0, Width - 1, Height - 1));
+            Color accent = Enabled ? AccentColor : DashboardPalette.Blend(AccentColor, DashboardPalette.Canvas, 0.55);
+            using (SolidBrush bg = new SolidBrush(BackColor))
+                e.Graphics.FillRectangle(bg, ClientRectangle);
+            using (SolidBrush stripe = new SolidBrush(accent))
+                e.Graphics.FillRectangle(stripe, new Rectangle(0, Description == null ? 6 : 0, 4, Description == null ? Height - 12 : Height));
+            using (Pen edge = new Pen(DashboardPalette.Blend(DashboardPalette.Border, accent, pressed ? 0.55 : (hovering ? 0.42 : 0.16))))
+                e.Graphics.DrawRectangle(edge, new Rectangle(0, 0, Width - 1, Height - 1));
+
+            Color titleColor = Enabled ? ForeColor : DashboardPalette.Blend(ForeColor, BackColor, 0.55);
+            if (!string.IsNullOrEmpty(Description))
+            {
+                Rectangle titleRect = new Rectangle(16, 4, Width - 24, 21);
+                Rectangle detailRect = new Rectangle(16, 25, Width - 24, Height - 27);
+                TextRenderer.DrawText(e.Graphics, Text, titleFont, titleRect, titleColor,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+                TextRenderer.DrawText(e.Graphics, Description, detailFont, detailRect,
+                    Enabled ? DashboardPalette.Muted : DashboardPalette.Blend(DashboardPalette.Muted, BackColor, 0.45),
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            }
+            else
+            {
+                Rectangle textRect = new Rectangle(8, 0, Width - 12, Height);
+                TextRenderer.DrawText(e.Graphics, Text, Font, textRect, titleColor,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            }
+            if (Focused && ShowFocusCues)
+            {
+                Rectangle focus = new Rectangle(5, 4, Width - 11, Height - 9);
+                ControlPaint.DrawFocusRectangle(e.Graphics, focus, titleColor, BackColor);
+            }
         }
     }
 
@@ -343,6 +447,13 @@ namespace PigTycoon
         private int lastLogCount;
         private string lastSig = "";
         private bool rebuilding;
+        private bool openingCard;
+        private bool closing;          // 关窗/销毁后不再碰任何控件，计时器即使被触发也直接返回
+        private bool shuttingDown;     // 用户已经在关窗：期间计时器先停一拍（e.Cancel 时再恢复）
+        private bool cardResume;       // 这次暂停是事件卡打的：卡翻完自动继续
+        private bool afterLocked;      // ResetGame 期间锁住对话框回调，免得刷到半截状态
+        private EventCardDialog cardDlg;   // 无模式的事件卡，由计时器驱动，不阻塞主窗体
+        private DateTime lastAutoSaveCheck = DateTime.Now;
 
         private Label lblClock, lblClean, lblEmpty;
         private Label lblTableSum;
@@ -372,6 +483,9 @@ namespace PigTycoon
             floatTimer.Start();
             RefreshAll();
             FlushLog();
+            // 走之前存一次：以前点「保存并退出」其实什么都没存
+            FormClosing += new FormClosingEventHandler(OnFormClosing);
+            FormClosed += new FormClosedEventHandler(OnFormClosed);
         }
 
         public static void EnableDoubleBuffer(Control c)
@@ -395,33 +509,33 @@ namespace PigTycoon
             ClientSize = new Size(1260, 880);
             MinimumSize = new Size(1120, 740);
             StartPosition = FormStartPosition.CenterScreen;
-            BackColor = Color.FromArgb(20, 24, 21);
-            ForeColor = Color.FromArgb(223, 231, 219);
+            BackColor = DashboardPalette.Canvas;
+            ForeColor = DashboardPalette.Text;
             Font = F(9.5f, FontStyle.Regular);
             DoubleBuffered = true;
 
             Panel center = new Panel();
             center.Dock = DockStyle.Fill;
             center.Padding = new Padding(6, 10, 6, 8);
-            center.BackColor = Color.FromArgb(20, 24, 21);
+            center.BackColor = DashboardPalette.Canvas;
 
             Panel left = new Panel();
             left.Dock = DockStyle.Left;
             left.Width = 292;
             left.Padding = new Padding(18, 12, 10, 12);
-            left.BackColor = Color.FromArgb(20, 24, 21);
+            left.BackColor = DashboardPalette.Canvas;
 
             Panel right = new Panel();
             right.Dock = DockStyle.Right;
             right.Width = 312;
             right.Padding = new Padding(10, 12, 18, 12);
-            right.BackColor = Color.FromArgb(20, 24, 21);
+            right.BackColor = DashboardPalette.Canvas;
 
             Panel bottom = new Panel();
             bottom.Dock = DockStyle.Bottom;
-            bottom.Height = 180;
+            bottom.Height = 170;
             bottom.Padding = new Padding(18, 0, 18, 14);
-            bottom.BackColor = Color.FromArgb(20, 24, 21);
+            bottom.BackColor = DashboardPalette.Canvas;
 
             Panel header = new Panel();
             header.Dock = DockStyle.Top;
@@ -432,7 +546,7 @@ namespace PigTycoon
             {
                 using (Pen line = new Pen(Color.FromArgb(42, 55, 45)))
                     e.Graphics.DrawLine(line, 0, header.Height - 1, header.Width, header.Height - 1);
-                using (SolidBrush accent = new SolidBrush(Color.FromArgb(111, 207, 123)))
+                using (SolidBrush accent = new SolidBrush(DashboardPalette.Positive))
                     e.Graphics.FillRectangle(accent, new Rectangle(0, header.Height - 3, 150, 2));
             });
 
@@ -456,7 +570,7 @@ namespace PigTycoon
             Label sub = new Label();
             sub.Text = "文字挂机模拟经营 · 离线照样赚钱 · 存档为 txt 文本";
             sub.Font = F(8.5f, FontStyle.Regular);
-            sub.ForeColor = Color.FromArgb(138, 150, 140);
+            sub.ForeColor = DashboardPalette.Muted;
             sub.AutoSize = true;
             sub.Location = new Point(22, 46);
             header.Controls.Add(sub);
@@ -467,7 +581,7 @@ namespace PigTycoon
             lblClock.ForeColor = Color.FromArgb(248, 205, 96);
             lblClock.AutoSize = true;
             lblClock.Location = new Point(430, 22);
-            lblClock.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            lblClock.Anchor = AnchorStyles.Top;
             header.Controls.Add(lblClock);
 
             int bx = 640;
@@ -506,9 +620,21 @@ namespace PigTycoon
             bHelp.Click += new EventHandler(delegate(object s, EventArgs e) { ShowHelp(); });
             header.Controls.Add(bHelp);
 
+            // 顶栏随窗口宽度整体移动，避免缩小时时钟、倍速和存档按钮互相覆盖。
+            header.Resize += new EventHandler(delegate(object s, EventArgs e)
+            {
+                int speedLeft = Math.Max(500, header.Width - 620);
+                bSpeed1.Left = speedLeft;
+                bSpeed2.Left = speedLeft + 52;
+                bSpeed4.Left = speedLeft + 104;
+                btnPause.Left = speedLeft + 164;
+                lblClock.Left = Math.Max(300, speedLeft - 190);
+            });
+
             BuildLeft(left);
             BuildRight(right);
             BuildBottom(bottom);
+            RefreshPlaybackStyle();
         }
 
         private Button MakeHeaderBtn(string text, int x, int y)
@@ -520,8 +646,8 @@ namespace PigTycoon
             b.FlatStyle = FlatStyle.Flat;
             b.FlatAppearance.BorderColor = Color.FromArgb(58, 70, 60);
             b.FlatAppearance.MouseOverBackColor = Color.FromArgb(46, 58, 48);
-            b.BackColor = Color.FromArgb(33, 41, 35);
-            b.ForeColor = Color.FromArgb(223, 231, 219);
+            b.BackColor = DashboardPalette.PanelRaised;
+            b.ForeColor = DashboardPalette.Text;
             b.Font = F(9f, FontStyle.Bold);
             b.Cursor = Cursors.Hand;
             b.FlatAppearance.BorderSize = 1;
@@ -556,15 +682,22 @@ namespace PigTycoon
         {
             Panel bar = new Panel();
             bar.Dock = DockStyle.Top;
-            bar.Height = 44;
+            bar.Height = 104;
             bar.BackColor = Color.FromArgb(24, 30, 26);
             bar.Paint += new PaintEventHandler(delegate(object s, PaintEventArgs e)
             {
                 using (Pen line = new Pen(Color.FromArgb(42, 55, 45)))
                     e.Graphics.DrawLine(line, 0, bar.Height - 1, bar.Width, bar.Height - 1);
-                using (SolidBrush accent = new SolidBrush(Color.FromArgb(111, 207, 123)))
+                using (SolidBrush accent = new SolidBrush(DashboardPalette.Positive))
                     e.Graphics.FillRectangle(accent, new Rectangle(0, 0, 4, bar.Height - 1));
             });
+
+            Panel heading = new Panel();
+            heading.Location = new Point(0, 0);
+            heading.Size = new Size(bar.Width, 38);
+            heading.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            heading.BackColor = bar.BackColor;
+            bar.Controls.Add(heading);
 
             Label cap = new Label();
             cap.Text = "存栏明细";
@@ -572,40 +705,59 @@ namespace PigTycoon
             cap.ForeColor = Color.FromArgb(210, 222, 208);
             cap.AutoSize = true;
             cap.BackColor = Color.Transparent;
-            cap.Location = new Point(16, 12);
-            bar.Controls.Add(cap);
+            cap.Location = new Point(16, 8);
+            heading.Controls.Add(cap);
 
             lblTableSum = new Label();
             lblTableSum.Text = "共 0 头";
-            lblTableSum.Font = F(9f, FontStyle.Regular);
-            lblTableSum.ForeColor = Color.FromArgb(138, 150, 140);
+            lblTableSum.Font = F(8.5f, FontStyle.Regular);
+            lblTableSum.ForeColor = DashboardPalette.Muted;
             lblTableSum.AutoSize = false;
             lblTableSum.AutoEllipsis = true;
-            lblTableSum.Height = 20;
-            lblTableSum.Width = 260;
+            lblTableSum.Height = 22;
             lblTableSum.BackColor = Color.Transparent;
-            lblTableSum.Location = new Point(100, 13);
+            lblTableSum.Location = new Point(108, 8);
+            lblTableSum.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             lblTableSum.TextAlign = ContentAlignment.MiddleLeft;
-            bar.Controls.Add(lblTableSum);
-
-            Button bAch = MakeChip("成就", delegate { OpenAchievements(); }, Color.FromArgb(242, 193, 78));
-            Button bDay = MakeChip("日报", delegate { OpenDaily(); }, Color.FromArgb(150, 140, 190));
-            Button bBreed = MakeChip("配种", delegate { OpenBreed(); }, Color.FromArgb(229, 140, 170));
-            Button bOffer = MakeChip("收猪", delegate { OpenOffers(); }, Color.FromArgb(126, 168, 224));
-            bar.Controls.Add(bOffer);
-            bar.Controls.Add(bBreed);
-            bar.Controls.Add(bDay);
-            bar.Controls.Add(bAch);
-
-            bar.Resize += new EventHandler(delegate(object s, EventArgs e)
+            heading.Controls.Add(lblTableSum);
+            heading.Resize += new EventHandler(delegate(object s, EventArgs e)
             {
-                bAch.Left = bar.Width - 16 - 66;
-                bDay.Left = bAch.Left - 6 - 66;
-                bBreed.Left = bDay.Left - 6 - 66;
-                bOffer.Left = bBreed.Left - 6 - 66;
-                int room = bOffer.Left - lblTableSum.Left - 14;
-                lblTableSum.Width = room > 80 ? room : 80;
+                lblTableSum.Width = Math.Max(100, heading.Width - 124);
             });
+
+            // 九个高级入口独立成两行，不再和“存栏明细”及统计摘要抢同一行。
+            TableLayoutPanel nav = new TableLayoutPanel();
+            nav.Location = new Point(0, 38);
+            nav.Size = new Size(bar.Width, bar.Height - 38);
+            nav.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            nav.ColumnCount = 5;
+            nav.RowCount = 2;
+            nav.Padding = new Padding(12, 2, 12, 4);
+            nav.BackColor = bar.BackColor;
+            for (int i = 0; i < 5; i++) nav.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20f));
+            nav.RowStyles.Add(new RowStyle(SizeType.Percent, 50f));
+            nav.RowStyles.Add(new RowStyle(SizeType.Percent, 50f));
+            bar.Controls.Add(nav);
+
+            Button bOffer = MakeChip("收猪", delegate { OpenOffers(); }, DashboardPalette.Primary);
+            Button bEpi = MakeChip("防疫", delegate { OpenEpidemic(); }, Color.FromArgb(229, 120, 110));
+            Button bBreed = MakeChip("配种", delegate { OpenBreed(); }, Color.FromArgb(229, 140, 170));
+            Button bBiz = MakeChip("生意", delegate { OpenBusiness(); }, Color.FromArgb(214, 170, 120));
+            Button bCard = MakeChip("事件卡", delegate { OpenEventCard(); }, Color.FromArgb(196, 160, 240));
+            Button bFarm = MakeChip("选址", delegate { OpenFarm(); }, Color.FromArgb(150, 200, 160));
+            Button bWaste = MakeChip("环保", delegate { OpenManure(); }, Color.FromArgb(160, 190, 120));
+            Button bDay = MakeChip("日报", delegate { OpenDaily(); }, DashboardPalette.Secondary);
+            Button bAch = MakeChip("成就", delegate { OpenAchievements(); }, DashboardPalette.Opportunity);
+
+            nav.Controls.Add(bOffer, 0, 0);
+            nav.Controls.Add(bEpi, 1, 0);
+            nav.Controls.Add(bBreed, 2, 0);
+            nav.Controls.Add(bBiz, 3, 0);
+            nav.Controls.Add(bCard, 4, 0);
+            nav.Controls.Add(bFarm, 0, 1);
+            nav.Controls.Add(bWaste, 1, 1);
+            nav.Controls.Add(bDay, 2, 1);
+            nav.Controls.Add(bAch, 3, 1);
 
             host.Controls.Add(bar);
         }
@@ -615,11 +767,13 @@ namespace PigTycoon
         {
             ActionButton b = new ActionButton();
             b.Text = text;
-            b.Size = new Size(66, 26);
+            b.Size = new Size(text.Length > 2 ? 76 : 66, 26);
             b.Location = new Point(0, 9);
+            b.Anchor = AnchorStyles.None;
+            b.Margin = new Padding(2);
             b.AccentColor = accent;
-            b.BackColor = Color.FromArgb(29, 36, 32);
-            b.ForeColor = Color.FromArgb(223, 231, 219);
+            b.BackColor = DashboardPalette.Panel;
+            b.ForeColor = DashboardPalette.Text;
             b.Font = F(9f, FontStyle.Bold);
             b.TextAlign = ContentAlignment.MiddleCenter;
             b.Padding = new Padding(6, 0, 0, 0);
@@ -637,30 +791,30 @@ namespace PigTycoon
             flow.BackColor = p.BackColor;
             p.Controls.Add(flow);
 
-            flow.Controls.Add(SectionCaption("经营状况", 260, Color.FromArgb(111, 207, 123)));
+            flow.Controls.Add(SectionCaption("经营状况", 260, DashboardPalette.Positive));
 
             Panel stageBox = new Panel();
-            stageBox.Height = 88;
+            stageBox.Height = 84;
             stageBox.Width = 260;
             stageBox.Margin = new Padding(0, 0, 0, 4);
             stageBox.BackColor = Color.FromArgb(31, 43, 33);
             stageBox.Paint += new PaintEventHandler(delegate(object s0, PaintEventArgs e0)
             {
-                using (SolidBrush acc = new SolidBrush(Color.FromArgb(242, 193, 78)))
+                using (SolidBrush acc = new SolidBrush(DashboardPalette.Opportunity))
                     e0.Graphics.FillRectangle(acc, new Rectangle(0, 0, 4, stageBox.Height));
                 using (Pen edge = new Pen(Color.FromArgb(52, 68, 55)))
                     e0.Graphics.DrawRectangle(edge, new Rectangle(0, 0, stageBox.Width - 1, stageBox.Height - 1));
             });
             lblStageName = new Label();
             lblStageName.Text = "散户";
-            lblStageName.ForeColor = Color.FromArgb(242, 193, 78);
+            lblStageName.ForeColor = DashboardPalette.Opportunity;
             lblStageName.Font = F(12f, FontStyle.Bold);
             lblStageName.Location = new Point(12, 6);
             lblStageName.AutoSize = true;
             stageBox.Controls.Add(lblStageName);
             lblStageSub = new Label();
             lblStageSub.Text = "一两间猪圈，自己起早贪黑地喂。";
-            lblStageSub.ForeColor = Color.FromArgb(138, 150, 140);
+            lblStageSub.ForeColor = DashboardPalette.Muted;
             lblStageSub.Font = F(8.5f, FontStyle.Regular);
             lblStageSub.Location = new Point(12, 32);
             lblStageSub.AutoSize = false;
@@ -674,13 +828,13 @@ namespace PigTycoon
             lblStageGoal.Location = new Point(12, 50);
             lblStageGoal.AutoSize = false;
             lblStageGoal.Width = 236;
-            lblStageGoal.Height = 36;
+            lblStageGoal.Height = 32;
             stageBox.Controls.Add(lblStageGoal);
             flow.Controls.Add(stageBox);
 
             cMoney = new StatCard("现金 / 金币");
             cMoney.Val.ForeColor = Color.FromArgb(248, 205, 96);
-            cMoney.AccentColor = Color.FromArgb(242, 193, 78);
+            cMoney.AccentColor = DashboardPalette.Opportunity;
             flow.Controls.Add(cMoney);
 
             cFeed = new StatCard("饲料库存");
@@ -689,17 +843,18 @@ namespace PigTycoon
             flow.Controls.Add(cFeed);
 
             cPen = new StatCard("猪圈占用");
-            cPen.AccentColor = Color.FromArgb(111, 207, 123);
+            cPen.AccentColor = DashboardPalette.Positive;
+            cPen.Val.Font = F(12.5f, FontStyle.Bold);
             flow.Controls.Add(cPen);
 
             Panel cleanBox = new Panel();
-            cleanBox.Height = 58;
+            cleanBox.Height = 54;
             cleanBox.Width = 260;
             cleanBox.Margin = new Padding(0, 0, 0, 4);
-            cleanBox.BackColor = Color.FromArgb(29, 36, 32);
+            cleanBox.BackColor = DashboardPalette.Panel;
             cleanBox.Paint += new PaintEventHandler(delegate(object s0, PaintEventArgs e0)
             {
-                using (SolidBrush acc = new SolidBrush(Color.FromArgb(126, 168, 224)))
+                using (SolidBrush acc = new SolidBrush(DashboardPalette.Primary))
                     e0.Graphics.FillRectangle(acc, new Rectangle(0, 0, 4, cleanBox.Height));
                 using (Pen edge = new Pen(Color.FromArgb(46, 58, 49)))
                     e0.Graphics.DrawLine(edge, 5, cleanBox.Height - 1, cleanBox.Width - 1, cleanBox.Height - 1);
@@ -714,25 +869,25 @@ namespace PigTycoon
             cleanBox.Controls.Add(lblClean);
             barClean = new BarPanel();
             barClean.Location = new Point(14, 30);
-            barClean.Height = 10;
+            barClean.Height = 8;
             barClean.Width = 232;
             cleanBox.Controls.Add(barClean);
             cleanBox.Resize += new EventHandler(delegate(object s2, EventArgs e) { barClean.Width = cleanBox.Width - 28; });
             flow.Controls.Add(cleanBox);
 
             cRep = new StatCard("声誉（影响售价与解锁）");
-            cRep.AccentColor = Color.FromArgb(150, 140, 190);
+            cRep.AccentColor = DashboardPalette.Secondary;
             flow.Controls.Add(cRep);
 
             cPrice = new StatCard("行情（猪价 / 原料）");
             cPrice.Val.Font = F(10f, FontStyle.Bold);
-            cPrice.Height = 112;
-            cPrice.AccentColor = Color.FromArgb(126, 168, 224);
+            cPrice.Height = 120;
+            cPrice.AccentColor = DashboardPalette.Primary;
             spark = new SparkPanel();
             spark.Dock = DockStyle.Bottom;
             spark.Height = 30;
             spark.Margin = new Padding(0);
-            spark.LineColor = Color.FromArgb(126, 168, 224);
+            spark.LineColor = DashboardPalette.Primary;
             cPrice.Padding = new Padding(0, 0, 0, 6);
             cPrice.Controls.Add(spark);
             flow.Controls.Add(cPrice);
@@ -753,10 +908,8 @@ namespace PigTycoon
 
         private void BuildRight(Panel p)
         {
-            Label cap = SectionCaption("日常操作", 0, Color.FromArgb(111, 207, 123));
-            cap.Dock = DockStyle.Top;
-            cap.Width = 0;
-            p.Controls.Add(cap);
+            Label cap = SectionCaption("日常操作", 260, DashboardPalette.Positive);
+            cap.Height = 26;
 
             FlowLayoutPanel flow = new FlowLayoutPanel();
             flow.Dock = DockStyle.Fill;
@@ -764,19 +917,19 @@ namespace PigTycoon
             flow.WrapContents = false;
             flow.AutoScroll = true;
             p.Controls.Add(flow);
+            flow.Controls.Add(cap);
 
-            flow.Controls.Add(MakeAction("买仔猪", "挑选品种，补充存栏", delegate { OpenBuy(); }, Color.FromArgb(111, 207, 123)));
-            flow.Controls.Add(MakeAction("农场阶段", "看阶段目标，达标后申请升阶", delegate { OpenStage(); }, Color.FromArgb(111, 207, 123)));
-            flow.Controls.Add(MakeAction("投喂全栏", "消耗饲料，让所有猪吃饱", delegate { Act(g.FeedAll()); }, Color.FromArgb(111, 207, 123)));
-            flow.Controls.Add(MakeAction("冲洗猪圈", "花钱请人清洗，恢复清洁度", delegate { Act(g.CleanPen()); }, Color.FromArgb(111, 207, 123)));
-            flow.Controls.Add(MakeAction("请兽医", "治疗所有生病的猪", delegate { Act(g.HealSick()); }, Color.FromArgb(242, 193, 78)));
-            flow.Controls.Add(MakeAction("全场防疫", "打疫苗，30 天内不易染病 · " + Cfg.Money2(GameState.VaxCost) + "/头", delegate { Act(g.Vaccinate()); }, Color.FromArgb(242, 193, 78)));
-            flow.Controls.Add(MakeAction("卖出选中", "把表格里选中的猪出栏", delegate { SellSelected(); }, Color.FromArgb(242, 193, 78)));
-            flow.Controls.Add(MakeAction("一键出栏", "卖出所有达标的猪", delegate { SellAll(); }, Color.FromArgb(242, 193, 78)));
-            flow.Controls.Add(MakeAction("购买饲料", "为料仓补货", delegate { OpenFeed(); }, Color.FromArgb(126, 168, 224)));
-            flow.Controls.Add(MakeAction("扩建猪圈", "提高可养殖数量上限", delegate { Act(g.ExpandPen()); }, Color.FromArgb(126, 168, 224)));
-            flow.Controls.Add(MakeAction("设施升级", "自动喂料 / 清粪 / 兽医 / 监控", delegate { OpenFacility(); }, Color.FromArgb(126, 168, 224)));
-            flow.Controls.Add(MakeAction("经营报表", "查看累计数据与养殖成绩", delegate { OpenReport(); }, Color.FromArgb(150, 140, 190)));
+            flow.Controls.Add(MakeAction("买仔猪", "挑选品种，补充存栏", delegate { OpenBuy(); }, DashboardPalette.Positive));
+            flow.Controls.Add(MakeAction("农场阶段", "查看目标，达标后申请升阶", delegate { OpenStage(); }, DashboardPalette.Positive));
+            flow.Controls.Add(MakeAction("投喂全栏", "消耗饲料，让所有猪吃饱", delegate { Act(g.FeedAll()); }, DashboardPalette.Positive));
+            flow.Controls.Add(MakeAction("冲洗猪圈", "恢复清洁度，降低患病风险", delegate { Act(g.CleanPen()); }, DashboardPalette.Positive));
+            flow.Controls.Add(MakeAction("请兽医", "治疗所有生病的猪", delegate { Act(g.HealSick()); }, DashboardPalette.Opportunity));
+            flow.Controls.Add(MakeAction("卖出选中", "把表格里选中的猪出栏", delegate { SellSelected(); }, DashboardPalette.Opportunity));
+            flow.Controls.Add(MakeAction("一键出栏", "卖出所有达标的猪", delegate { SellAll(); }, DashboardPalette.Opportunity));
+            flow.Controls.Add(MakeAction("购买饲料", "补货并调整饲料配方", delegate { OpenFeed(); }, DashboardPalette.Primary));
+            flow.Controls.Add(MakeAction("扩建猪圈", "提高可养殖数量上限", delegate { Act(g.ExpandPen()); }, DashboardPalette.Primary));
+            flow.Controls.Add(MakeAction("设施升级", "自动喂料 / 清粪 / 兽医 / 监控", delegate { OpenFacility(); }, DashboardPalette.Primary));
+            flow.Controls.Add(MakeAction("经营报表", "查看累计数据与养殖成绩", delegate { OpenReport(); }, DashboardPalette.Secondary));
 
             flow.Resize += new EventHandler(delegate(object s2, EventArgs e)
             {
@@ -789,13 +942,14 @@ namespace PigTycoon
         private Button MakeAction(string title, string desc, EventHandler onClick, Color accent)
         {
             ActionButton b = new ActionButton();
-            b.Text = title + "\r\n" + desc;
+            b.Text = title;
+            b.Description = desc;
             b.Width = 248;
-            b.Height = 45;
+            b.Height = 48;
             b.Margin = new Padding(0, 0, 0, 4);
             b.AccentColor = accent;
-            b.BackColor = Color.FromArgb(29, 36, 32);
-            b.ForeColor = Color.FromArgb(223, 231, 219);
+            b.BackColor = DashboardPalette.Panel;
+            b.ForeColor = DashboardPalette.Text;
             b.Font = F(9f, FontStyle.Regular);
             b.TextAlign = ContentAlignment.MiddleLeft;
             b.Padding = new Padding(14, 0, 0, 0);
@@ -805,13 +959,16 @@ namespace PigTycoon
 
         private void BuildBottom(Panel p)
         {
-            Label cap = SectionCaption("牧场日志", 0, Color.FromArgb(150, 140, 190));
-            cap.Dock = DockStyle.Top;
-            cap.Height = 24;
+            Label cap = SectionCaption("牧场日志", 0, DashboardPalette.Secondary);
+            cap.Location = new Point(0, 0);
+            cap.Size = new Size(p.ClientSize.Width, 24);
+            cap.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             p.Controls.Add(cap);
 
             log = new LogPanel();
-            log.Dock = DockStyle.Fill;
+            log.Location = new Point(0, 26);
+            log.Size = new Size(p.ClientSize.Width, Math.Max(60, p.ClientSize.Height - 26));
+            log.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             p.Controls.Add(log);
         }
 
@@ -830,8 +987,9 @@ namespace PigTycoon
             grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
             grid.MultiSelect = false;
             grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
-            grid.ColumnHeadersHeight = 34;
-            grid.RowTemplate.Height = 30;
+            grid.ColumnHeadersHeight = 36;
+            grid.RowTemplate.Height = 36;
+            grid.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal;
             grid.EnableHeadersVisualStyles = false;
             grid.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(30, 38, 32);
             grid.ColumnHeadersDefaultCellStyle.ForeColor = Color.FromArgb(158, 176, 160);
@@ -917,16 +1075,44 @@ namespace PigTycoon
 
         private void OnTick(object sender, EventArgs e)
         {
-            if (!paused)
+            // 计时器可能比窗体晚一拍被销毁：这时候再去读 g、写控件就是「访问已释放的对象」
+            if (closing || shuttingDown || IsDisposed || Disposing || !IsHandleCreated) return;
+            try
             {
-                double minutes = 0.25 * Cfg.GameMinutesPerRealSecond * speed;
-                g.Advance(minutes, false);
+                // 卡在手上就得先做决定：游戏停在这里等玩家点一个，选完再接着跑
+                if (g.PendingCard != null && !openingCard)
+                {
+                    openingCard = true;
+                    try { OpenEventCard(); }
+                    finally { openingCard = false; }
+                    RefreshAll();
+                    return;
+                }
+                // 卡翻完了：恢复出卡时按下的暂停（玩家自己按过的暂停不动）
+                if (cardResume && g.PendingCard == null)
+                {
+                    cardResume = false;
+                    paused = false;
+                    btnPause.Text = "暂停";
+                    RefreshPlaybackStyle();
+                }
+                if (!paused)
+                {
+                    double minutes = 0.25 * Cfg.GameMinutesPerRealSecond * speed;
+                    g.Advance(minutes, false);
+                }
+                RefreshAll();
+                FlushLog();
             }
-            RefreshAll();
-            FlushLog();
-            if ((DateTime.Now - lastAutoSave).TotalSeconds >= 30)
+            catch (Exception)
             {
-                lastAutoSave = DateTime.Now;
+                if (closing || IsDisposed || Disposing) return;
+                throw;
+            }
+            // 自动存档每 30 秒最多写一次，且必须等整个界面初始化完（否则会在构造期间重入）
+            if ((DateTime.Now - lastAutoSaveCheck).TotalSeconds >= 30)
+            {
+                lastAutoSaveCheck = DateTime.Now;
                 DoSave(false);
             }
         }
@@ -936,31 +1122,59 @@ namespace PigTycoon
             speed = s;
             paused = false;
             btnPause.Text = "暂停";
+            RefreshPlaybackStyle();
+        }
+
+        private void RefreshPlaybackStyle()
+        {
             for (int i = 0; i < speedBtns.Count; i++)
             {
-                bool on = (i == 0 && s == 1.0) || (i == 1 && s == 2.0) || (i == 2 && s == 4.0);
-                speedBtns[i].BackColor = on ? Color.FromArgb(60, 92, 62) : Color.FromArgb(33, 41, 35);
+                bool on = !paused && ((i == 0 && speed == 1.0) || (i == 1 && speed == 2.0) || (i == 2 && speed == 4.0));
+                speedBtns[i].BackColor = on ? Color.FromArgb(48, 78, 56) : DashboardPalette.PanelRaised;
+                speedBtns[i].ForeColor = on ? DashboardPalette.Positive : DashboardPalette.Text;
+                speedBtns[i].FlatAppearance.BorderColor = on ? Color.FromArgb(91, 143, 99) : Color.FromArgb(58, 70, 60);
             }
+            btnPause.BackColor = paused ? Color.FromArgb(72, 60, 38) : DashboardPalette.PanelRaised;
+            btnPause.ForeColor = paused ? DashboardPalette.Opportunity : DashboardPalette.Text;
+            btnPause.FlatAppearance.BorderColor = paused ? Color.FromArgb(144, 116, 62) : Color.FromArgb(58, 70, 60);
         }
 
         private void TogglePause()
         {
             paused = !paused;
+            cardResume = false;   // 玩家自己按的暂停/继续，不再被卡的收尾逻辑改写
             btnPause.Text = paused ? "继续" : "暂停";
+            RefreshPlaybackStyle();
         }
 
         private void RefreshAll()
+        {
+            if (closing || IsDisposed || Disposing) return;
+            try { RefreshInner(); }
+            catch (Exception)
+            {
+                if (closing || IsDisposed || Disposing) return;
+                throw;
+            }
+        }
+
+        private void RefreshInner()
         {
             lblClock.Text = Cfg.DayTime(g.Ticks) + "   " + (paused ? "[已暂停]" : "");
             cMoney.Val.Text = Cfg.Money(g.Money);
             cFeed.Val.Text = g.Feed.ToString("N1") + " 公斤";
             cFeed.Cap.Text = "饲料库存  ·  " + g.RecipeShort;
+            cFeed.Highlight = g.Pigs.Count > 0 && g.Feed < 10;
             cPen.Val.Text = g.Pigs.Count.ToString() + " / " + g.Capacity.ToString() + " 头   猪圈 Lv." + g.PenLevel.ToString();
+            cPen.Cap.Text = g.ManureOverload
+                ? "粪污超标 ×" + g.ManureOver.ToString("0.0") + "  ·  抽检 " + g.CheckDaysLeft + " 天后"
+                : g.Farm.Name + "  ·  " + g.ManureLvName;
+            cPen.Highlight = g.ManureOverload || g.Stopped;
             cRep.Val.Text = g.Reputation.ToString("N0") + " 点";
             lblStageName.Text = g.StageName + "  ·  上限 " + Cfg.PenCapacity[g.StageMaxPen].ToString() + " 头";
             lblStageSub.Text = g.StageDesc;
             lblStageGoal.Text = g.StageHint();
-            lblStageGoal.ForeColor = g.StageReady ? Color.FromArgb(242, 193, 78) : Color.FromArgb(138, 150, 140);
+            lblStageGoal.ForeColor = g.StageReady ? DashboardPalette.Opportunity : DashboardPalette.Muted;
             double trend = g.MarketPrice - 1.0;
             string arrow = trend > 0.015 ? "↑" : (trend < -0.015 ? "↓" : "→");
             double ratio = g.PigCornRatio();
@@ -968,41 +1182,66 @@ namespace PigTycoon
             cPrice.Val.Text = "肉价 ×" + g.MarketPrice.ToString("0.00") + "  " + arrow
                 + "\r\n玉 " + g.CornPrice.ToString("0.00") + " 豆 " + g.SoyPrice.ToString("0.00") + "  料 " + Cfg.Money2(g.FeedBuyPrice)
                 + "\r\n猪粮比 " + ratio.ToString("0.0") + " " + ratioTag;
-            if (ratio < Cfg.RatioWarning) cPrice.Val.ForeColor = Color.FromArgb(232, 120, 105);
-            else if (ratio >= Cfg.RatioHot) cPrice.Val.ForeColor = Color.FromArgb(248, 176, 96);
-            else if (trend > 0.015) cPrice.Val.ForeColor = Color.FromArgb(125, 214, 135);
+            if (ratio < Cfg.RatioWarning) cPrice.Val.ForeColor = DashboardPalette.Risk;
+            else if (ratio >= Cfg.RatioHot) cPrice.Val.ForeColor = DashboardPalette.Opportunity;
+            else if (trend > 0.015) cPrice.Val.ForeColor = DashboardPalette.Positive;
             else if (trend < -0.015) cPrice.Val.ForeColor = Color.FromArgb(232, 150, 120);
             else cPrice.Val.ForeColor = Color.FromArgb(232, 238, 228);
+            cPrice.Highlight = ratio < Cfg.RatioWarning || ratio >= Cfg.RatioHot;
             if (spark != null)
             {
                 // 走势线跟着豆粕走：原料行情才是这一栏真正要盯的东西
                 spark.Values = g.SoyHistory.Count > 2 ? g.SoyHistory : g.MarketHistory;
                 double soyTrend = g.SoyHistory.Count > 1 ? g.SoyPrice - g.SoyHistory[g.SoyHistory.Count - 2] : 0;
                 spark.LineColor = soyTrend > 0.02 ? Color.FromArgb(232, 150, 120)
-                                 : (soyTrend < -0.02 ? Color.FromArgb(125, 214, 135) : Color.FromArgb(126, 168, 224));
+                                 : (soyTrend < -0.02 ? Color.FromArgb(125, 214, 135) : DashboardPalette.Primary);
                 spark.Invalidate();
             }
 
             barClean.Value = g.Cleanliness / 100.0;
-            if (g.Cleanliness >= 60) barClean.FillColor = Color.FromArgb(111, 207, 123);
-            else if (g.Cleanliness >= 30) barClean.FillColor = Color.FromArgb(242, 193, 78);
+            if (g.Cleanliness >= 60) barClean.FillColor = DashboardPalette.Positive;
+            else if (g.Cleanliness >= 30) barClean.FillColor = DashboardPalette.Opportunity;
             else barClean.FillColor = Color.FromArgb(229, 83, 75);
             string cleanHint = g.Cleanliness >= 70 ? "干净整洁" : (g.Cleanliness >= 40 ? "有些脏了" : "该打扫了");
             lblClean.Text = "清洁度 " + g.Cleanliness.ToString("0") + "%　·　" + cleanHint;
             lblClean.ForeColor = g.Cleanliness < 40 ? Color.FromArgb(232, 150, 120) : Color.FromArgb(160, 174, 161);
 
             // 事件卡优先显示正在发生的事，其次才是上门生意；都没有才算风平浪静
-            if (g.StormDaysLeft > 0)
+            if (g.PendingCard != null)
+            {
+                cEvent.Cap.Text = "有人递了张纸  ·  待决定";
+                cEvent.Val.Text = g.PendingCard.Title;
+                cEvent.Val.ForeColor = Color.FromArgb(229, 140, 110);
+            }
+            else if (g.Disease != null)
+            {
+                cEvent.Cap.Text = "当前事件  ·  疫情";
+                cEvent.Val.Text = g.Disease.Name + "（还剩 " + g.DiseaseDaysLeft + " 天）";
+                cEvent.Val.ForeColor = Color.FromArgb(240, 130, 115);
+            }
+            else if (g.CoverupDaysLeft > 0)
+            {
+                cEvent.Cap.Text = "当前事件  ·  瞒报中";
+                cEvent.Val.Text = "观察期剩 " + g.CoverupDaysLeft + " 天";
+                cEvent.Val.ForeColor = Color.FromArgb(240, 176, 96);
+            }
+            else if (g.LockdownDaysLeft > 0)
+            {
+                cEvent.Cap.Text = "当前事件  ·  封场";
+                cEvent.Val.Text = "封场中（剩 " + g.LockdownDaysLeft + " 天）";
+                cEvent.Val.ForeColor = DashboardPalette.Primary;
+            }
+            else if (g.StormDaysLeft > 0)
             {
                 cEvent.Cap.Text = "当前事件  ·  封路中";
                 cEvent.Val.Text = "暴雪封路（剩 " + g.StormDaysLeft + " 天）";
-                cEvent.Val.ForeColor = Color.FromArgb(126, 168, 224);
+                cEvent.Val.ForeColor = DashboardPalette.Primary;
             }
             else if (g.EventKind != 0 && g.EventDaysLeft > 0)
             {
                 cEvent.Cap.Text = "当前事件  ·  行情";
                 cEvent.Val.Text = g.EventName + "（剩 " + g.EventDaysLeft + " 天）";
-                cEvent.Val.ForeColor = g.EventKind == 1 || g.EventKind == 3 || g.EventKind == 6 ? Color.FromArgb(111, 207, 123) : Color.FromArgb(229, 83, 75);
+                cEvent.Val.ForeColor = g.EventKind == 1 || g.EventKind == 3 || g.EventKind == 6 ? DashboardPalette.Positive : Color.FromArgb(229, 83, 75);
             }
             else if (g.Offers != null && g.Offers.Count > 0)
             {
@@ -1024,6 +1263,9 @@ namespace PigTycoon
                 cEvent.Val.ForeColor = Color.FromArgb(150, 160, 150);
             }
 
+            cEvent.Highlight = g.Disease != null || g.CoverupDaysLeft > 0;
+            cRep.Highlight = g.Reputation < 40;
+
             if (lblTableSum != null)
             {
                 int mature = 0, sick = 0;
@@ -1036,7 +1278,7 @@ namespace PigTycoon
                     totalKg += p.Weight;
                 }
                 lblTableSum.Text = "共 " + g.Pigs.Count + " 头 · 可出栏 " + mature + " 头 · 生病 " + sick + " 头 · 存栏总重 " + totalKg.ToString("N0") + " 公斤";
-                lblTableSum.ForeColor = sick > 0 ? Color.FromArgb(232, 150, 120) : Color.FromArgb(138, 150, 140);
+                lblTableSum.ForeColor = sick > 0 ? Color.FromArgb(232, 150, 120) : DashboardPalette.Muted;
             }
 
             SyncGrid();
@@ -1053,7 +1295,7 @@ namespace PigTycoon
             for (int i = 0; i < got.Count; i++)
             {
                 AchInfo a = Cfg.GetAch(got[i]);
-                if (a != null) AddFloat("★ " + a.Name, 0, Color.FromArgb(242, 193, 78));
+                if (a != null) AddFloat("★ " + a.Name, 0, DashboardPalette.Opportunity);
             }
         }
 
@@ -1083,7 +1325,7 @@ namespace PigTycoon
                     int idx = grid.Rows.Add();
                     DataGridViewRow row = grid.Rows[idx];
                     row.Tag = p;
-                    row.Cells[0].Value = p.Name;
+                    row.Cells[0].Value = "      " + p.Name;
                     row.Cells[1].Value = p.Breed;
                     FillRow(row, p);
                     if (p.Id == keepId) grid.CurrentCell = row.Cells[0];
@@ -1110,10 +1352,11 @@ namespace PigTycoon
 
         private void FillRow(DataGridViewRow row, Pig p)
         {
+            for (int cell = 0; cell < row.Cells.Count; cell++) row.Cells[cell].ToolTipText = "双击查看「" + p.Name + "」的详情";
             row.Cells[2].Value = p.Weight.ToString("0.0") + " / " + p.Info.TargetWeight.ToString("0") + "kg";
             row.Cells[3].Value = p.Health.ToString("0");
             row.Cells[4].Value = p.Hunger.ToString("0");
-            row.Cells[5].Value = p.StatusText;
+            row.Cells[5].Value = p.Emoji + " " + p.StatusText;
 
             Color back = Color.FromArgb(21, 26, 22);
             Color fore = Color.FromArgb(215, 223, 212);
@@ -1136,17 +1379,82 @@ namespace PigTycoon
             row.DefaultCellStyle.ForeColor = fore;
         }
 
-        // 品种色点，让一行猪在视觉上先分清品种
+        // 品种色点与数据进度条，让一行猪的状态不用逐字读也能看清。
         private void GridCellPainting(object sender, DataGridViewCellPaintingEventArgs e)
         {
-            if (e.RowIndex < 0 || e.ColumnIndex != 1 || e.Graphics == null) return;
+            if (e.RowIndex < 0 || e.Graphics == null) return;
+            if (e.ColumnIndex < 0 || e.ColumnIndex > 4) return;
             DataGridViewRow row = grid.Rows[e.RowIndex];
             Pig p = row.Tag as Pig;
             if (p == null) return;
-            Color tint = p.Info.Tint;
-            int cy = e.CellBounds.Top + e.CellBounds.Height / 2;
-            using (SolidBrush b = new SolidBrush(tint))
-                e.Graphics.FillEllipse(b, e.CellBounds.Left + 5, cy - 3, 6, 6);
+
+            if (e.ColumnIndex >= 2)
+            {
+                double ratio;
+                Color tint;
+                if (e.ColumnIndex == 2)
+                {
+                    ratio = p.Info.TargetWeight <= 0 ? 0 : p.Weight / p.Info.TargetWeight;
+                    tint = p.IsMature ? DashboardPalette.Positive : DashboardPalette.Primary;
+                }
+                else if (e.ColumnIndex == 3)
+                {
+                    ratio = p.Health / 100.0;
+                    tint = p.Health < 40 ? DashboardPalette.Risk : (p.Health < 70 ? DashboardPalette.Opportunity : DashboardPalette.Positive);
+                }
+                else
+                {
+                    ratio = p.Hunger / 100.0;
+                    tint = p.Hunger < 30 ? DashboardPalette.Risk : (p.Hunger < 60 ? DashboardPalette.Opportunity : DashboardPalette.Primary);
+                }
+                if (ratio < 0) ratio = 0;
+                if (ratio > 1) ratio = 1;
+
+                e.Paint(e.CellBounds, DataGridViewPaintParts.Background | DataGridViewPaintParts.Border);
+                bool selected = (e.State & DataGridViewElementStates.Selected) != 0;
+                Color textColor = selected ? e.CellStyle.SelectionForeColor : e.CellStyle.ForeColor;
+                Rectangle textRect = new Rectangle(e.CellBounds.X + 8, e.CellBounds.Y + 1, e.CellBounds.Width - 14, e.CellBounds.Height - 7);
+                TextRenderer.DrawText(e.Graphics, e.Value == null ? "" : e.Value.ToString(), e.CellStyle.Font, textRect, textColor,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+
+                Rectangle track = new Rectangle(e.CellBounds.X + 8, e.CellBounds.Bottom - 5, Math.Max(12, e.CellBounds.Width - 18), 2);
+                using (SolidBrush tb = new SolidBrush(DashboardPalette.Blend(e.CellStyle.BackColor, tint, 0.18)))
+                    e.Graphics.FillRectangle(tb, track);
+                int fillWidth = (int)Math.Round(track.Width * ratio);
+                if (fillWidth > 0)
+                {
+                    using (SolidBrush fb = new SolidBrush(tint))
+                        e.Graphics.FillRectangle(fb, new Rectangle(track.X, track.Y, fillWidth, track.Height));
+                }
+                e.Handled = true;
+                return;
+            }
+
+            if (e.ColumnIndex == 0)
+            {
+                // 名字列里放一头猪：品种色画身子，黑白花猪就多描一只耳朵
+                Color tint = p.Info.Tint;
+                int cy = e.CellBounds.Top + e.CellBounds.Height / 2;
+                int bx = e.CellBounds.Left + 7;
+                Rectangle body = new Rectangle(bx, cy - 5, 15, 10);
+                using (SolidBrush b = new SolidBrush(tint))
+                    e.Graphics.FillEllipse(b, body);
+                if (p.Sick)
+                {
+                    using (SolidBrush b = new SolidBrush(Color.FromArgb(200, 70, 60)))
+                        e.Graphics.FillEllipse(b, bx + 10, cy - 2, 3, 3);
+                }
+                using (SolidBrush b = new SolidBrush(Color.FromArgb(90, 0, 0, 0)))
+                    e.Graphics.FillEllipse(b, bx + 11, cy - 3, 4, 4);
+                using (Pen pen = new Pen(Color.FromArgb(120, 0, 0, 0)))
+                    e.Graphics.DrawEllipse(pen, body);
+                return;
+            }
+
+            Color t = p.Info.Tint;
+            int ccy = e.CellBounds.Top + e.CellBounds.Height / 2;
+            using (SolidBrush b = new SolidBrush(t))
+                e.Graphics.FillEllipse(b, e.CellBounds.Left + 5, ccy - 3, 6, 6);
         }
 
         private void GridOverlayPaint(object sender, PaintEventArgs e)
@@ -1173,6 +1481,7 @@ namespace PigTycoon
 
         private void OnFloatTick(object sender, EventArgs e)
         {
+            if (closing || IsDisposed || Disposing) return;
             if (floats.Count == 0) return;
             bool live = false;
             for (int i = 0; i < floats.Count; i++)
@@ -1214,8 +1523,71 @@ namespace PigTycoon
             catch { }
         }
 
+        // 关窗顺序：先拦住「还在跑的东西」（计时器、无模式对话框），再存盘，最后才让窗体真的关掉
+        private void OnFormClosing(object sender, FormClosingEventArgs e)
+        {
+            shuttingDown = true;
+            try { if (tick != null) tick.Stop(); }
+            catch { }
+            if (e.Cancel)
+            {
+                // 有人取消了关闭：把运行原样恢复
+                shuttingDown = false;
+                try { if (tick != null) tick.Start(); }
+                catch { }
+                return;
+            }
+            try { if (g != null) DoSave(false); }
+            catch { }
+        }
+
+        private void OnFormClosed(object sender, FormClosedEventArgs e)
+        {
+            // 关窗过程里拆子窗口不安全（底层句柄正在销毁），必须等 Closed 之后再收
+            StopRuntime();
+        }
+
+        private void StopRuntime()
+        {
+            if (closing) return;
+            closing = true;
+            shuttingDown = true;
+            try { if (tick != null) tick.Stop(); }
+            catch { }
+            try { if (floatTimer != null) floatTimer.Stop(); }
+            catch { }
+            try
+            {
+                if (cardDlg != null)
+                {
+                    EventCardDialog d = cardDlg;
+                    cardDlg = null;
+                    // 先脱离主窗体：它随主窗体一起被销毁，再被 Close 一次就会炸「已释放的对象」
+                    try { if (d.Owner != null) d.Owner = null; } catch { }
+                    if (!d.IsDisposed) d.Close();
+                }
+            }
+            catch { }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) StopRuntime();
+            base.Dispose(disposing);
+        }
+
+        public bool TimerRunning { get { return tick != null && tick.Enabled; } }
+        public bool IsPausedForCard { get { return cardResume || cardDlg != null; } }
+
+        // UiProbe 里窗体是 Show() 出来的：Close 之后把关闭流程再跑一次，让探针能验「关得干净」
+        public void RunClosingForProbe()
+        {
+            OnFormClosing(this, new FormClosingEventArgs(CloseReason.UserClosing, false));
+        }
+
         private void FlushLog()
         {
+            if (closing || IsDisposed || Disposing) return;
             if (lastLogCount == 0 && g.Logs.Count > 0)
             {
                 int from = g.Logs.Count - 60;
@@ -1239,10 +1611,10 @@ namespace PigTycoon
         private void AppendLogLine(string text)
         {
             Color c = Color.FromArgb(150, 160, 150);
-            if (text.IndexOf("【行情】") >= 0 || text.IndexOf("【市场】") >= 0) c = Color.FromArgb(126, 168, 224);
+            if (text.IndexOf("【行情】") >= 0 || text.IndexOf("【市场】") >= 0) c = DashboardPalette.Primary;
             else if (text.IndexOf("【疫情】") >= 0 || text.IndexOf("【治安】") >= 0 || text.IndexOf("【天气】") >= 0) c = Color.FromArgb(230, 120, 110);
-            else if (text.IndexOf("【喜事】") >= 0 || text.IndexOf("【荣誉】") >= 0) c = Color.FromArgb(242, 193, 78);
-            else if (text.IndexOf("出栏") >= 0 || text.IndexOf("产仔") >= 0) c = Color.FromArgb(111, 207, 123);
+            else if (text.IndexOf("【喜事】") >= 0 || text.IndexOf("【荣誉】") >= 0) c = DashboardPalette.Opportunity;
+            else if (text.IndexOf("出栏") >= 0 || text.IndexOf("产仔") >= 0) c = DashboardPalette.Positive;
 
             log.Append(text, c);
         }

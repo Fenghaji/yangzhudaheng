@@ -67,7 +67,7 @@ namespace PigTycoon
                 sb.AppendLine("饲料价=" + g.FeedPrice.ToString("0.###", CultureInfo.InvariantCulture));
             sb.AppendLine("饲料倍率=" + g.FeedMul.ToString("0.###", CultureInfo.InvariantCulture));
             sb.AppendLine("周期相位=" + g.CyclePhase.ToString("0.######", CultureInfo.InvariantCulture));
-            sb.AppendLine("疫情剩余=" + g.OutbreakDaysLeft.ToString());
+
             // 原料行情与配方：旧存档没有这些行，读回时按默认配方补
             sb.AppendLine("玉米价=" + g.CornPrice.ToString("0.####", CultureInfo.InvariantCulture));
             sb.AppendLine("豆粕价=" + g.SoyPrice.ToString("0.####", CultureInfo.InvariantCulture));
@@ -102,8 +102,48 @@ namespace PigTycoon
                 sb.AppendLine("采购类型=" + g.PurchaseTypeId);
                 sb.AppendLine("采购剩余=" + g.PurchaseDaysLeft.ToString());
                 sb.AppendLine("采购总天数=" + g.PurchaseMaxDays.ToString());
-                sb.AppendLine("合同成交=" + g.ContractDeals.ToString());
+                    sb.AppendLine("合同成交=" + g.ContractDeals.ToString());
                 sb.AppendLine("合同黄了=" + g.ContractBroken.ToString());
+                // 代养订单与自营屠宰：旧存档没有这些行，读出来就是「没这门生意」
+                sb.AppendLine("代养剩余=" + g.ContractDaysLeft.ToString());
+                sb.AppendLine("代养累计=" + g.ContractPaid.ToString("0.##", CultureInfo.InvariantCulture));
+                sb.AppendLine("代养到期=" + g.ContractDone.ToString());
+                sb.AppendLine("代养毁约=" + g.ContractFail.ToString());
+                sb.AppendLine("屠宰场等级=" + g.SlaughterLv.ToString());
+                sb.AppendLine("冷库白条=" + g.ColdKg.ToString("0.###", CultureInfo.InvariantCulture));
+                sb.AppendLine("累计屠宰=" + g.TotalButcher.ToString());
+                // 事件卡：手上那张、出卡概率、翻过哪些、一共见过几张
+                sb.AppendLine("事件卡=" + (g.PendingCard == null ? "" : g.PendingCard.Id));
+                sb.AppendLine("出卡概率=" + g.CardChance.ToString("0.###", CultureInfo.InvariantCulture));
+                sb.AppendLine("事件卡见过=" + g.CardsSeen.ToString());
+                sb.AppendLine("事件卡翻过=" + string.Join(",", g.CardsDrawn.ToArray()));
+                // 选址与环保：地块、搬过来的日子、粪污、处理设施、抽检倒计时
+                sb.AppendLine("[选址]");
+                sb.AppendLine("# 地块|落地天数|换场次数|去过的地块");
+                sb.AppendLine(g.FarmId + "|" + g.SettleDays.ToString("0.##", CultureInfo.InvariantCulture) + "|" +
+                    g.FarmMoves.ToString() + "|" + string.Join(",", g.FarmVisited.ToArray()));
+                sb.AppendLine("[选址结束]");
+                sb.AppendLine("[环保]");
+                sb.AppendLine("# 粪污|设施|抽检倒计|停产剩余|抽检次数|过关次数|被罚|罚款合计");
+                sb.AppendLine(g.Manure.ToString("0.###", CultureInfo.InvariantCulture) + "|" + g.ManureLv.ToString() + "|" +
+                    g.CheckDaysLeft.ToString() + "|" + g.StopDaysLeft.ToString() + "|" + g.TotalChecks.ToString() + "|" +
+                    g.CleanInspections.ToString() + "|" + g.TotalFines.ToString() + "|" +
+                    g.TotalFinePay.ToString("0.##", CultureInfo.InvariantCulture));
+                sb.AppendLine("[环保结束]");
+            sb.AppendLine("消毒药=" + g.Disinfect.ToString("0.###", CultureInfo.InvariantCulture));
+            sb.AppendLine("疫苗=" + g.Vaccine.ToString("0.###", CultureInfo.InvariantCulture));
+            sb.AppendLine("隔离服=" + g.Suit.ToString("0.###", CultureInfo.InvariantCulture));
+            sb.AppendLine("检测试剂=" + g.TestKit.ToString("0.###", CultureInfo.InvariantCulture));
+            sb.AppendLine("隔离栏=" + (g.BioIsolate ? "1" : "0"));
+            sb.AppendLine("封场围栏=" + (g.BioLockdown ? "1" : "0"));
+            sb.AppendLine("封场剩余=" + g.LockdownDaysLeft.ToString());
+            sb.AppendLine("疫病=" + (g.DiseaseId == null ? "" : g.DiseaseId));
+            sb.AppendLine("疫病剩余=" + g.DiseaseDaysLeft.ToString());
+            sb.AppendLine("疫病总天数=" + g.DiseaseTotalDays.ToString());
+            sb.AppendLine("瞒报剩余=" + g.CoverupDaysLeft.ToString("0.###", CultureInfo.InvariantCulture));
+            sb.AppendLine("上报次数=" + g.ReportedCount.ToString());
+            sb.AppendLine("扑杀头数=" + g.CulledCount.ToString());
+            sb.AppendLine("被查处=" + g.CoverupCaught.ToString());
                 sb.AppendLine("[报价]");
                 sb.AppendLine("# 类型|买家|收什么|位掩码|倍率|剩余天|总天数|最少头数|保底价");
                 if (g.Offers != null)
@@ -132,7 +172,13 @@ namespace PigTycoon
                         p.PregnantDaysLeft.ToString("0.###", CultureInfo.InvariantCulture) + "|" +
                         p.BoughtPrice.ToString("0.##", CultureInfo.InvariantCulture) + "|" +
                         p.VaxDaysLeft.ToString("0.###", CultureInfo.InvariantCulture) + "|" +
-                        (p.Reserved ? "1" : "0"));
+                        (p.Reserved ? "1" : "0") + "|" +
+                        p.Personality.ToString() + "|" +
+                        p.GrowthGene.ToString("0.###", CultureInfo.InvariantCulture) + "|" +
+                        p.BodyGene.ToString("0.###", CultureInfo.InvariantCulture) + "|" +
+                        p.MeatGene.ToString("0.###", CultureInfo.InvariantCulture) + "|" +
+                        p.ParentId.ToString() + "|" + p.SireId.ToString() + "|" + p.PartnerId.ToString() + "|" +
+                        string.Join("/", p.HealthLog.ToArray()));
                 }
                 sb.AppendLine("[猪栏结束]");
                 sb.AppendLine("[日报]");
@@ -199,6 +245,14 @@ namespace PigTycoon
             return v;
         }
 
+        public static string Str(Dictionary<string, string> d, string key, string def)
+        {
+            string v;
+            if (!d.TryGetValue(key, out v)) return def;
+            if (v == null) return def;
+            return v;
+        }
+
         public static int Int(Dictionary<string, string> d, string key, int def)
         {
             string v;
@@ -226,6 +280,8 @@ namespace PigTycoon
                 List<string> logLines = new List<string>();
                 List<string> reportLines = new List<string>();
                 List<string> offerLines = new List<string>();
+                List<string> farmLines = new List<string>();
+                List<string> manureLines = new List<string>();
                 int section = 0;
 
                 for (int i = 0; i < lines.Length; i++)
@@ -238,6 +294,10 @@ namespace PigTycoon
                     if (t == "[猪栏结束]") { section = 0; continue; }
                     if (t == "[日报]") { section = 3; continue; }
                     if (t == "[日报结束]") { section = 0; continue; }
+                    if (t == "[选址]") { section = 5; continue; }
+                    if (t == "[选址结束]") { section = 0; continue; }
+                    if (t == "[环保]") { section = 6; continue; }
+                    if (t == "[环保结束]") { section = 0; continue; }
                     if (t == "[报价]") { section = 4; continue; }
                     if (t == "[报价结束]") { section = 0; continue; }
                     if (t == "[日志]") { section = 2; continue; }
@@ -248,6 +308,8 @@ namespace PigTycoon
                     if (section == 2) { logLines.Add(t); continue; }
                     if (section == 3) { reportLines.Add(t); continue; }
                     if (section == 4) { offerLines.Add(t); continue; }
+                    if (section == 5) { farmLines.Add(t); continue; }
+                    if (section == 6) { manureLines.Add(t); continue; }
                     int eq = t.IndexOf('=');
                     if (eq > 0)
                     {
@@ -329,6 +391,31 @@ namespace PigTycoon
                         p.VaxDaysLeft = vd;
                     }
                     if (parts.Length > 12) p.Reserved = parts[12] == "1";
+                    // 第 15 列起是个体化字段：性格、三条基因、父母、这次的对象、健康档案（/ 分隔）
+                    if (parts.Length > 15)
+                    {
+                        int pers;
+                        if (int.TryParse(parts[13], out pers)) p.Personality = pers;
+                        p.GrowthGene = Num2(parts[14], 1.0);
+                        p.BodyGene = Num2(parts[15], 1.0);
+                        p.MeatGene = Num2(parts[16], 1.0);
+                    }
+                    if (parts.Length > 19)
+                    {
+                        int.TryParse(parts[17], out p.ParentId);
+                        int.TryParse(parts[18], out p.SireId);
+                        int.TryParse(parts[19], out p.PartnerId);
+                    }
+                    if (parts.Length > 20 && parts[20].Length > 0)
+                    {
+                        string[] hl = parts[20].Split('/');
+                        for (int k = 0; k < hl.Length && p.HealthLog.Count < 8; k++)
+                            if (hl[k].Trim().Length > 0) p.HealthLog.Add(hl[k].Trim());
+                    }
+                    if (p.Personality < 0 || p.Personality >= Pig.TraitName.Length) p.Personality = 0;
+                    if (p.GrowthGene <= 0) p.GrowthGene = 1.0;
+                    if (p.BodyGene <= 0) p.BodyGene = 1.0;
+                    if (p.MeatGene <= 0) p.MeatGene = 1.0;
                     g.Pigs.Add(p);
                 }
 
@@ -354,7 +441,76 @@ namespace PigTycoon
             if (g.PurchaseDaysLeft < 0) g.PurchaseDaysLeft = 0;
             g.PurchaseMaxDays = Int(d, "采购总天数", 0);
             g.ContractDeals = Int(d, "合同成交", 0);
-            g.ContractBroken = Int(d, "合同黄了", 0);
+            g.Disinfect = Num(d, "消毒药", 0);
+            g.Vaccine = Num(d, "疫苗", 0);
+            g.Suit = Num(d, "隔离服", 0);
+            g.TestKit = Num(d, "检测试剂", 0);
+            g.BioIsolate = d.ContainsKey("隔离栏") && d["隔离栏"] == "1";
+            g.BioLockdown = d.ContainsKey("封场围栏") && d["封场围栏"] == "1";
+            g.LockdownDaysLeft = Int(d, "封场剩余", 0);
+            string dis = "";
+            if (d.TryGetValue("疫病", out dis) && Cfg.GetDisease(dis) != null) g.DiseaseId = dis;
+            g.DiseaseDaysLeft = Int(d, "疫病剩余", 0);
+            g.DiseaseTotalDays = Int(d, "疫病总天数", 0);
+            g.CoverupDaysLeft = Num(d, "瞒报剩余", 0);
+            g.ReportedCount = Int(d, "上报次数", 0);
+            g.CulledCount = Int(d, "扑杀头数", 0);
+            g.CoverupCaught = Int(d, "被查处", 0);
+                g.ContractBroken = Int(d, "合同黄了", 0);
+                g.ContractDaysLeft = Int(d, "代养剩余", 0);
+                if (g.ContractDaysLeft < 0) g.ContractDaysLeft = 0;
+                g.ContractPaid = Num(d, "代养累计", 0);
+                g.ContractDone = Int(d, "代养到期", 0);
+                g.ContractFail = Int(d, "代养毁约", 0);
+                g.SlaughterLv = Int(d, "屠宰场等级", 0);
+                if (g.SlaughterLv < 0) g.SlaughterLv = 0;
+                if (g.SlaughterLv > Cfg.ColdPrice.Length) g.SlaughterLv = Cfg.ColdPrice.Length;
+                g.ColdKg = Num(d, "冷库白条", 0);
+                if (g.ColdKg < 0) g.ColdKg = 0;
+                if (g.ColdKg > g.ColdCap) g.ColdKg = g.ColdCap;
+                g.TotalButcher = Int(d, "累计屠宰", 0);
+                string cardId = Str(d, "事件卡", "");
+                g.PendingCard = cardId == "" ? null : Cfg.GetCard(cardId);
+                g.CardChance = Num(d, "出卡概率", 0.12);
+                if (g.CardChance <= 0 || g.CardChance > 1) g.CardChance = 0.12;
+                g.CardsSeen = Int(d, "事件卡见过", 0);
+                string drawn = Str(d, "事件卡翻过", "");
+                if (drawn != "")
+                {
+                    string[] dl = drawn.Split(',');
+                    for (int i = 0; i < dl.Length; i++)
+                    {
+                        if (dl[i] != "" && !g.CardsDrawn.Contains(dl[i])) g.CardsDrawn.Add(dl[i]);
+                    }
+                }
+                if (farmLines.Count > 0)
+                {
+                    string[] f = farmLines[0].Split('|');
+                    if (f.Length >= 1) g.FarmId = Cfg.GetFarm(f[0]).Id;
+                    if (f.Length >= 2) { g.SettleDays = Num2(f[1], 0); g.Settled = g.SettleDays >= Cfg.MoveSettleDays; }
+                    if (f.Length >= 3) g.FarmMoves = Int2(f[2], 0);
+                    g.FarmVisited.Clear();
+                    if (f.Length >= 4)
+                    {
+                        string[] vs = f[3].Split(',');
+                        for (int i = 0; i < vs.Length; i++)
+                            if (vs[i] != "") g.FarmVisited.Add(Cfg.GetFarm(vs[i]).Id);
+                    }
+                    if (!g.FarmVisited.Contains(g.FarmId)) g.FarmVisited.Add(g.FarmId);
+                }
+                if (manureLines.Count > 0)
+                {
+                    string[] f = manureLines[0].Split('|');
+                    if (f.Length >= 1) g.Manure = Num2(f[0], 0);
+                    if (f.Length >= 2) g.ManureLv = Int2(f[1], 0);
+                    if (f.Length >= 3) g.CheckDaysLeft = Int2(f[2], Cfg.ManureCheckEvery);
+                    if (f.Length >= 4) g.StopDaysLeft = Int2(f[3], 0);
+                    if (f.Length >= 5) g.TotalChecks = Int2(f[4], 0);
+                    if (f.Length >= 6) g.CleanInspections = Int2(f[5], 0);
+                    if (f.Length >= 7) g.TotalFines = Int2(f[6], 0);
+                    if (f.Length >= 8) g.TotalFinePay = Num2(f[7], 0);
+                    if (g.ManureLv < 0 || g.ManureLv > Cfg.ManurePrice.Length) g.ManureLv = 0;
+                }
             string ptype;
             if (d.TryGetValue("采购类型", out ptype) && ptype != null && ptype.Length > 0 && Cfg.GetPurchaseType(ptype) != null)
                 g.PurchaseTypeId = ptype;
@@ -379,11 +535,6 @@ namespace PigTycoon
                 g.Offers.Add(o);
             }
                 if (g.CyclePhase < 0 || g.CyclePhase >= 1.0) g.CyclePhase = 0.30;
-                {
-                    string obRaw;
-                    int ob = 0;
-                    if (d.TryGetValue("疫情剩余", out obRaw) && int.TryParse(obRaw, out ob)) g.OutbreakDaysLeft = ob < 0 ? 0 : ob;
-                }
                 string histRaw;
                 if (d.TryGetValue("肉价历史", out histRaw))
                 {

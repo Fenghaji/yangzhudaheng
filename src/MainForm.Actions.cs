@@ -48,6 +48,16 @@ namespace PigTycoon
             FlushLog();
         }
 
+        private void OpenBusiness()
+        {
+            using (BusinessDialog d = new BusinessDialog(g, After()))
+            {
+                d.ShowDialog(this);
+            }
+            RefreshAll();
+            FlushLog();
+        }
+
         private void OpenStage()
         {
             using (StageDialog d = new StageDialog(g, After()))
@@ -74,6 +84,12 @@ namespace PigTycoon
             }
             RefreshAll();
             FlushLog();
+        }
+
+        private void OpenEpidemic()
+        {
+            EpidemicDialog d = new EpidemicDialog(g, After());
+            d.ShowDialog(this);
         }
 
         private void OpenAchievements()
@@ -106,6 +122,51 @@ namespace PigTycoon
             FlushLog();
         }
 
+        private void OpenFarm()
+        {
+            using (FarmDialog d = new FarmDialog(g, After()))
+            {
+                d.ShowDialog(this);
+            }
+        }
+
+        private void OpenManure()
+        {
+            using (ManureDialog d = new ManureDialog(g, After()))
+            {
+                d.ShowDialog(this);
+            }
+        }
+
+        // 事件卡不弹模态框：ShowDialog 会开一层嵌套消息循环，关主窗时计时器仍在这层循环里跑，
+        // 撞上已经释放的 MainForm 就是这个崩溃的来源。改成窗边对话框 + 主窗体主动暂停，
+        // 拿到的是和模态一样的「不选完日子不走」，但生命周期只有一个消息循环管着。
+        private void OpenEventCard()
+        {
+            if (closing || IsDisposed || Disposing) return;
+            if (g.PendingCard == null) return;
+            if (cardDlg != null && !cardDlg.IsDisposed) return;
+            // 先停表再弹卡：中途 store 出一张卡时，这一刻的日子就不再走了
+            cardResume = false;
+            paused = true;
+            btnPause.Text = "继续";
+            RefreshPlaybackStyle();
+            EventCardDialog d = new EventCardDialog(g, After());
+            cardDlg = d;
+            d.FormClosed += new FormClosedEventHandler(delegate(object s, FormClosedEventArgs a)
+            {
+                if (cardDlg == d) cardDlg = null;
+                if (!closing && !IsDisposed)
+                {
+                    // 卡翻完了：把因为这张卡停下的时间放回去
+                    if (g.PendingCard == null) cardResume = true;
+                    RefreshAll();
+                    FlushLog();
+                }
+            });
+            d.Show(this);
+        }
+
         private void ShowHelp()
         {
             using (HelpDialog d = new HelpDialog(g, After()))
@@ -118,6 +179,7 @@ namespace PigTycoon
         {
             return new Action(delegate
             {
+                if (closing || afterLocked || IsDisposed || Disposing) return;
                 RefreshAll();
                 FlushLog();
             });
@@ -291,6 +353,7 @@ namespace PigTycoon
             {
                 try { File.Copy(path, path + ".old", true); } catch { }
             }
+            afterLocked = true;   // 重建期间挡掉对话框回调，免得刷到半截状态
             g = new GameState();
             g.AddLog("牧场重新开张，一切从头开始。");
             lastLogCount = 0;
@@ -302,6 +365,7 @@ namespace PigTycoon
             DoSave(false);
             RefreshAll();
             FlushLog();
+            afterLocked = false;
         }
     }
 

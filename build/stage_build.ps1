@@ -12,7 +12,7 @@ function Build($exe, $target, $main, $files) {
   if ($LASTEXITCODE -ne 0) { Write-Output ("BUILD FAILED: " + $exe) } else { Write-Output ("OK " + $exe) }
 }
 $core = @("GameData.cs","Pig.cs","GameState.cs","SaveSystem.cs")
-Build "selftest.exe" "exe" "PigTycoon.TestProgram" ($core + @("SelfTest.cs"))
-Build "uiprobe.exe" "exe" "PigTycoon.UiProbeProgram" ($core + @("MainForm.cs","MainForm.Actions.cs","Dialogs.cs","UiProbe.cs"))
-Build "e2e.exe" "exe" "PigTycoon.E2E" ($core + @("MainForm.cs","MainForm.Actions.cs","Dialogs.cs","E2E.cs"))
+Build "selftest.exe" "exe" "PigTycoon.TestProgram" ($core + @("SelfTest.cs","CrashHook.cs"))
+Build "uiprobe.exe" "exe" "PigTycoon.UiProbeProgram" ($core + @("MainForm.cs","MainForm.Actions.cs","Dialogs.cs","UiProbe.cs","CrashHook.cs"))
+Build "e2e.exe" "exe" "PigTycoon.E2E" ($core + @("MainForm.cs","MainForm.Actions.cs","Dialogs.cs","E2E.cs","CrashHook.cs"))
 Build "养猪大亨.exe" "winexe" "" ($core + @("MainForm.cs","MainForm.Actions.cs","Dialogs.cs","Program.cs"))
