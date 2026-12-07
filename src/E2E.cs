@@ -128,6 +128,16 @@ namespace PigTycoon
             ProcessBatch e2b = new ProcessBatch();
             e2b.Id = 850; e2b.Product = 0; e2b.KgIn = 40; e2b.DaysLeft = 8;
             g1.Batches.Add(e2b);
+            // v2.3 育种深化
+            g1.Pigs[0].Hybrid = 1;
+            g1.Pigs[0].SemenCooldown = 2;
+            g1.LineProgress["白猪"] = 3;
+            g1.LineDone.Add("土猪");
+            g1.SemenEarn = 336; g1.SemenCount = 1;
+            StudRecord e2r = new StudRecord();
+            e2r.Id = 990; e2r.Name = "老种公"; e2r.Breed = "杜洛克"; e2r.Male = true;
+            e2r.G = 1.1; e2r.B = 1.05; e2r.M = 1.0; e2r.SireId = 0; e2r.ParentId = 0; e2r.Hybrid = 0;
+            g1.Studbook[990] = e2r; g1.StudOrder.Add(990);
 
             double priceBefore = g1.MarketPrice;
             int reportsBefore = g1.Reports.Count;
@@ -167,6 +177,7 @@ namespace PigTycoon
             C("存档含保险账本", txt.Contains("保险累计保费=24"), null);
             C("存档含雇工段", txt.Contains("[雇工]"), null);
             C("存档含加工段", txt.Contains("[加工]"), null);
+            C("存档含系谱段", txt.Contains("[系谱]"), null);
 
             int pigsBefore = g1.Pigs.Count;
             string firstPig = g1.Pigs[0].Name;
@@ -214,6 +225,9 @@ namespace PigTycoon
             C("工资账本被恢复", Math.Abs(g2.TotalWagePay - 880) < 0.01, g2.TotalWagePay.ToString("0"));
             C("加工车间被恢复", g2.ProcessLv == 1 && g2.Batches.Count == 1 && g2.Batches[0].DaysLeft == 8, g2.ProcessLv.ToString());
             C("成品与有机肥被恢复", Math.Abs(g2.CureStock[1] - 15) < 0.01 && Math.Abs(g2.FertKg - 30) < 0.01 && g2.BrandSold, null);
+            C("杂交与冷却被恢复", g2.Pigs.Count > 0 && g2.Pigs[0].Hybrid == 1 && Math.Abs(g2.Pigs[0].SemenCooldown - 2) < 0.01, null);
+            C("品系被恢复", g2.HasLine("土猪") && g2.LineOf("白猪") == 3, null);
+            C("系谱档案被恢复", g2.Studbook.ContainsKey(990) && g2.Studbook[990].Name == "老种公", null);
             f2.Close(); f2.Dispose();
             Application.DoEvents();
 

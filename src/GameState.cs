@@ -63,6 +63,18 @@ namespace PigTycoon
         public int DaysLeft;
     }
 
+    // 系谱档案：离栏猪的血脉记录，供三代系谱树查询
+    public class StudRecord
+    {
+        public int Id;
+        public string Name;
+        public string Breed;
+        public bool Male;
+        public double G, B, M;
+        public int SireId, ParentId;
+        public int Hybrid;
+    }
+
     public class GameState
     {
         public double Ticks;
@@ -214,6 +226,14 @@ namespace PigTycoon
         public double TotalFertEarn;     // 有机肥累计收入
         public double BiogasEarn;        // 沼气发电累计收入
         public bool BrandSold;           // 卖过品牌肉（成就用）
+
+        // ---- v2.3 育种深化 ----
+        public Dictionary<int, StudRecord> Studbook = new Dictionary<int, StudRecord>();
+        public List<int> StudOrder = new List<int>();      // 档案淘汰顺序
+        public Dictionary<string, int> LineProgress = new Dictionary<string, int>();
+        public List<string> LineDone = new List<string>();
+        public double SemenEarn;
+        public int SemenCount;
 
         public int NextId;
         public List<Pig> Pigs;
@@ -598,7 +618,9 @@ namespace PigTycoon
 
         public double SellValue(Pig p)
         {
-            return p.MarketValue(Reputation, MeatMul * MarketPrice) * StageSellMul * OverweightMul(p.Weight, p.Info.TargetWeight) * FarmSellMul;
+            double v = p.MarketValue(Reputation, MeatMul * MarketPrice) * StageSellMul * OverweightMul(p.Weight, p.Info.TargetWeight) * FarmSellMul;
+            if (HasLine(p.Breed)) v *= Cfg.LineSellMul;
+            return v;
         }
 
         // ---- 门路生意的两条线：替集团代养（稳但薄），或自己屠宰压着等肉价（险但厚） ----
@@ -679,7 +701,7 @@ namespace PigTycoon
                 if (!p.Reserved) continue;
                 p.Reserved = false;
                 // 合同猪长到均重，集团直接拉走，不经过玩家的收猪渠道
-                if (butcher && p.IsMature) Pigs.Remove(p);
+                if (butcher && p.IsMature) { ArchivePig(p); Pigs.Remove(p); }
             }
             ContractPigs.Clear();
         }
@@ -718,6 +740,7 @@ namespace PigTycoon
             if (k < list.Count) list.RemoveRange(k, list.Count - k);
             for (int i = 0; i < list.Count; i++)
             {
+                ArchivePig(list[i]);
                 Pigs.Remove(list[i]);
                 ColdKg += list[i].Weight * Cfg.MeatKg;
                 TotalButcher++;
@@ -789,6 +812,7 @@ namespace PigTycoon
             double kg = OfferRate(o);
             // 合同价是签单那天定死的，行情怎么跌都按这个数收
             if (o.Contract && o.TargetPrice > 0) kg = o.TargetPrice;
+            if (o.IsBreeder && HasLine(p.Breed)) kg *= Cfg.LineOfferMul;
             double rate = p.Weight / p.Info.TargetWeight;
             return Math.Max(0, p.Weight * kg * Cfg.WeightMul(rate, p.Health, p.Sick));
         }
@@ -880,6 +904,7 @@ namespace PigTycoon
                 TotalSold++;
                 TotalEarned += v;
                 daySold++;
+                ArchivePig(ready[i]);
                 Pigs.Remove(ready[i]);
             }
             ContractDeals++;
@@ -910,6 +935,7 @@ namespace PigTycoon
                 TotalSold++;
                 TotalEarned += v;
                 daySold++;
+                ArchivePig(pool[i]);
                 Pigs.Remove(pool[i]);
             }
             Reputation += o.RepPerPig * pool.Count;
@@ -958,6 +984,7 @@ namespace PigTycoon
             if (!t.Accepts(p)) return "「" + p.Name + "」人家看不上";
             double v = t.Value(p);
             Earn(v);
+            ArchivePig(p);
             Pigs.Remove(p);
             TotalSold++;
             TotalEarned += v;
@@ -1045,6 +1072,7 @@ namespace PigTycoon
             TotalEarned += v;
             daySold++;
             Reputation += 0.6 * StageRepMul;
+            ArchivePig(p);
             Pigs.Remove(p);
             ContractPigs.Remove(p.Id);
             AddLog("出栏「" + p.Name + "」" + p.Weight.ToString("0.0") + "kg，卖得 " + Cfg.Money(v));
@@ -1071,6 +1099,7 @@ namespace PigTycoon
                     Earn(SellValue(list[i]));
                     TotalSold++;
                     TotalEarned += SellValue(list[i]);
+                    ArchivePig(list[i]);
                     Pigs.Remove(list[i]);
                     ContractPigs.Remove(list[i].Id);
                 }
@@ -1426,6 +1455,7 @@ namespace PigTycoon
                 Pig p = Pigs[i];
                 if (!p.IsMature || p.Reserved) continue;
                 double v = SellValue(p) * Cfg.LoanForceMul;
+                ArchivePig(p);
                 Pigs.RemoveAt(i);
                 ContractPigs.Remove(p.Id);
                 got += v;
@@ -1527,6 +1557,7 @@ namespace PigTycoon
                 {
                     for (int j = 0; j < picked.Count; j++)
                     {
+                        ArchivePig(picked[j]);
                         Pigs.Remove(picked[j]);
                         ContractPigs.Remove(picked[j].Id);
                         TotalSold++;
@@ -1852,6 +1883,82 @@ namespace PigTycoon
             return null;
         }
 
+        // ================= v2.3 育种深化 =================
+        // 离栏猪进系谱档案：卖/死/扑杀/被偷都留血脉，最多 200 条
+        public void ArchivePig(Pig p)
+        {
+            if (p == null || p.Id <= 0) return;
+            if (Studbook.ContainsKey(p.Id)) return;
+            StudRecord r = new StudRecord();
+            r.Id = p.Id; r.Name = p.Name; r.Breed = p.Breed; r.Male = p.Male;
+            r.G = p.GrowthGene; r.B = p.BodyGene; r.M = p.MeatGene;
+            r.SireId = p.SireId; r.ParentId = p.ParentId; r.Hybrid = p.Hybrid;
+            Studbook[p.Id] = r;
+            StudOrder.Add(p.Id);
+            while (StudOrder.Count > 200)
+            {
+                Studbook.Remove(StudOrder[0]);
+                StudOrder.RemoveAt(0);
+            }
+        }
+
+        public bool HasLine(string breed) { return LineDone.Contains(breed); }
+
+        // 系谱查询：先查栏里，再查离栏档案
+        public string StudLine(int id)
+        {
+            if (id <= 0) return "不详";
+            for (int i = 0; i < Pigs.Count; i++)
+                if (Pigs[i].Id == id) return Pigs[i].Name + "（" + Pigs[i].Breed + "·" + Pigs[i].HybridText + "）";
+            StudRecord r;
+            if (Studbook.TryGetValue(id, out r))
+                return r.Name + "（" + r.Breed + "·" + (r.Hybrid >= 2 ? "三元杂交" : (r.Hybrid == 1 ? "二元杂交" : "纯种")) + "·已离栏）";
+            return "不详";
+        }
+
+        public int LineOf(string breed)
+        {
+            int v;
+            return LineProgress.TryGetValue(breed, out v) ? v : 0;
+        }
+
+        // 品系进度：纯种、非近亲、双亲可查、潜力达标的后代每头 +1，满 5 育成
+        private void TrackLine(Pig baby, Pig sire, Pig dam, bool kin)
+        {
+            if (kin || sire == null || sire.Id <= 0) return;
+            if (baby.Breed != dam.Breed || baby.Breed != sire.Breed) return;
+            if (baby.Potential < Cfg.LinePotential) return;
+            if (HasLine(baby.Breed)) return;
+            int n = LineOf(baby.Breed) + 1;
+            LineProgress[baby.Breed] = n;
+            if (n >= Cfg.LineGoal)
+            {
+                LineDone.Add(baby.Breed);
+                AddLog("【育种】" + baby.Breed + "品系育成！连续 " + n + " 头优质纯种后代，该品种售价 ×" + Cfg.LineSellMul.ToString("0.00") + "，种猪报价再 ×" + Cfg.LineOfferMul.ToString("0.00"));
+                CheckAchievements();
+            }
+        }
+
+        public string SellSemen(Pig p)
+        {
+            if (p == null) return "先选一头公猪";
+            if (!p.Male || !p.IsMature) return "要成年公猪才能采精";
+            if (p.Sick || p.Health < 50) return "公猪状态不好，不能采精";
+            if (p.Potential < Cfg.SemenMinPotential) return "潜力要 ≥ " + Cfg.SemenMinPotential.ToString("0.00") + "（三星以上）才有人买精液";
+            if (p.SemenCooldown > 0) return "这头公猪还在冷却（剩 " + p.SemenCooldown.ToString("0.0") + " 天）";
+            double v = Cfg.SemenBase * p.Potential;
+            p.SemenCooldown = Cfg.SemenCooldown;
+            Earn(v);
+            TotalEarned += v;
+            SemenEarn += v;
+            SemenCount++;
+            Reputation += 0.2 * StageRepMul;
+            p.Log("采精出售，收入 " + Cfg.Money(v));
+            AddLog("【育种】「" + p.Name + "」采精出售 " + Cfg.Money(v) + "（潜力 " + p.Potential.ToString("0.00") + "），冷却 " + Cfg.SemenCooldown.ToString("0") + " 天");
+            CheckAchievements();
+            return null;
+        }
+
         public void Advance(double minutes, bool offline)
         {
             double left = minutes;
@@ -1924,7 +2031,7 @@ namespace PigTycoon
                 double dens = DensityMul();
                 f *= dens;
                 // 配方里的鱼粉、花生粕能实实在在换来长势
-                double phaseMul = Cfg.GrowthMul(p.Weight / b.TargetWeight) * RecipeGrowth * p.GrowthGene * p.TraitGrowth * Farm.GrowthMul * SeasonGrowthMul;
+                double phaseMul = Cfg.GrowthMul(p.Weight / b.TargetWeight) * RecipeGrowth * p.GrowthGene * p.TraitGrowth * Farm.GrowthMul * SeasonGrowthMul * p.HybridGrowth;
                 if (p.Weight > b.TargetWeight * 1.15) phaseMul = 0;
                 p.Weight += b.GrowthPerDay / Cfg.MinutesPerDay * dt * f * phaseMul;
                 double cap = b.TargetWeight * 1.15;
@@ -1932,6 +2039,7 @@ namespace PigTycoon
                 p.AgeDays += dt / Cfg.MinutesPerDay;
                 if (p.VaxDaysLeft > 0) p.VaxDaysLeft -= dt / Cfg.MinutesPerDay;
                 if (p.InsuredDaysLeft > 0) p.InsuredDaysLeft -= dt / Cfg.MinutesPerDay;
+                if (p.SemenCooldown > 0) p.SemenCooldown -= dt / Cfg.MinutesPerDay;
 
                 if (p.Sick && p.Health < 45)
                 {
@@ -1985,7 +2093,7 @@ namespace PigTycoon
                     pDay -= Clinic * 0.004;
                     if (p.VaxDaysLeft > 0) pDay *= 0.35;
                     // 性格与体质基因：结实的扛病，急躁的爱闹毛病
-                    pDay *= p.TraitSick * (2.0 - p.BodyGene) * SeasonSickMul * StaffSickMul;
+                    pDay *= p.TraitSick * (2.0 - p.BodyGene) * SeasonSickMul * StaffSickMul * p.HybridSickMul;
                     if (pDay < 0.002) pDay = 0.002;
                     // 概率按天给，步长只有几分钟，这里按 dt 折算成这一步的概率
                     double pStep = pDay * (dt / Cfg.MinutesPerDay);
@@ -2003,7 +2111,9 @@ namespace PigTycoon
                     if (p.PregnantDaysLeft <= 0)
                     {
                         p.PregnantDaysLeft = 0;
-                        int n = 2 + Rnd.Next(3);
+                        int lo, hi;
+                        Cfg.Litter(p.Breed, Rnd, out lo, out hi);
+                        int n = lo + Rnd.Next(hi - lo + 1);
                         if (births == null) births = new List<Pig>();
                         for (int k = 0; k < n; k++)
                         {
@@ -2034,6 +2144,13 @@ namespace PigTycoon
                                 for (int s = 0; s < Pigs.Count; s++)
                                     if (Pigs[s].Id != p.Id && Pigs[s].Male && Pigs[s].IsBoarReady && (sire == null || Pigs[s].Id < sire.Id)) sire = Pigs[s];
                             Inherit(baby, sire, p);
+                            // 杂交优势：父母不同品种记二元；杂交母猪配杜洛克出三元
+                            if (sire != null && sire.Breed != p.Breed)
+                            {
+                                baby.Hybrid = (p.Hybrid >= 1 && sire.Breed == "杜洛克") ? 2 : 1;
+                                if (baby.Hybrid >= 2) Unlock("hybrid1");
+                            }
+                            TrackLine(baby, sire, p, IsInbred(sire, p));
                             LastNursery.Add("「" + baby.Name + "」" + kidBreed + "，母亲「" + p.Name + "」");
                             if (LastNursery.Count > 6) LastNursery.RemoveAt(0);
                             p.Log("产下 " + baby.Name + "（潜力 " + baby.StarText + "）");
@@ -2048,6 +2165,7 @@ namespace PigTycoon
             {
                 for (int i = 0; i < deaths.Count; i++)
                 {
+                    ArchivePig(deaths[i]);
                     Pigs.Remove(deaths[i]);
                     TotalDied++;
                     AddLog("「" + deaths[i].Name + "」没能挺过来，损失一头 " + deaths[i].Breed);
@@ -2229,6 +2347,8 @@ namespace PigTycoon
             if (ProcessDone >= 1) Unlock("process1");
             if (ManureLv >= 4) Unlock("biogas");
             if (BrandSold) Unlock("brand");
+            if (LineDone.Count >= 1) Unlock("line1");
+            if (SemenCount >= 1) Unlock("semen1");
             for (int i = 0; i < Pigs.Count; i++)
             {
                 if (Pigs[i].Breed == "藏香猪") { Unlock("rare"); break; }
@@ -2600,7 +2720,7 @@ namespace PigTycoon
                 Pig p = Pigs[i];
                 if (!p.Reserved) continue;
                 p.Reserved = false;
-                if (p.IsMature) { Pigs.Remove(p); taken++; }
+                if (p.IsMature) { ArchivePig(p); Pigs.Remove(p); taken++; }
             }
             ContractPigs.Clear();
             ContractDone++;
@@ -3058,7 +3178,7 @@ namespace PigTycoon
             }
 
             double pay = cull.Count * d.PayPerPig;
-            for (int i = 0; i < cull.Count; i++) Pigs.Remove(cull[i]);
+            for (int i = 0; i < cull.Count; i++) { ArchivePig(cull[i]); Pigs.Remove(cull[i]); }
             Earn(pay);
             TotalCullPay += pay;
             CulledCount += cull.Count;
@@ -3115,7 +3235,7 @@ namespace PigTycoon
                 int cut = 0;
                 for (int i = Pigs.Count - 1; i >= 0; i--)
                 {
-                    if (Pigs[i].Sick) { Pigs.RemoveAt(i); cut++; }
+                    if (Pigs[i].Sick) { ArchivePig(Pigs[i]); Pigs.RemoveAt(i); cut++; }
                 }
                 AddLog("【防疫】检疫人员突击抽查，查到瞒报，罚款 " + Cfg.Money(fine) + "，扑杀 " + cut + " 头，声誉 -18");
             }
@@ -3146,6 +3266,7 @@ namespace PigTycoon
                 if (p.Health <= 0 || (Rnd.NextDouble() < d.KillRate * 0.25))
                 {
                     InsurePay(p, "死于" + d.Name);
+                    ArchivePig(p);
                     Pigs.RemoveAt(i);
                     died++;
                     TotalDied++;
@@ -3249,6 +3370,7 @@ namespace PigTycoon
                 {
                     int idx = Rnd.Next(Pigs.Count);
                     Pig lost = Pigs[idx];
+                    ArchivePig(lost);
                     Pigs.RemoveAt(idx);
                     AddLog("【治安】偷猪贼翻墙而入，「" + lost.Name + "」被偷走了！");
                 }

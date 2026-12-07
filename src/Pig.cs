@@ -34,6 +34,9 @@ namespace PigTycoon
         public int ParentId;
         public int SireId;
         public int PartnerId;   // 这次怀的是谁的孩子（自动配种时用来认父亲）
+        // v2.3 杂交标记：0 纯种 / 1 二元杂交 / 2 三元杂交（杜洛克×杂交母猪）
+        public int Hybrid;
+        public double SemenCooldown;   // 采精冷却剩余天数
         public List<string> HealthLog = new List<string>();
 
         public BreedInfo Info { get { return Cfg.GetBreed(Breed); } }
@@ -124,6 +127,19 @@ namespace PigTycoon
 
         // 综合潜力：三条基因的均值，UI 上按星显示
         public double Potential { get { return (GrowthGene + BodyGene + MeatGene) / 3.0; } }
+
+        // 杂交优势：二元 ×1.06、三元 ×1.10 长势；杂交个体抗病 ×1.04
+        public double HybridGrowth
+        {
+            get
+            {
+                if (Hybrid >= 2) return Cfg.HybridGrowth2;
+                if (Hybrid == 1) return Cfg.HybridGrowth1;
+                return 1.0;
+            }
+        }
+        public double HybridSickMul { get { return Hybrid >= 1 ? 1.0 / Cfg.HybridBody : 1.0; } }
+        public string HybridText { get { return Hybrid >= 2 ? "三元杂交" : (Hybrid == 1 ? "二元杂交" : "纯种"); } }
 
         public string StarText
         {

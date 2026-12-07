@@ -174,6 +174,28 @@ namespace PigTycoon
                 sb.AppendLine("有机肥累计收入=" + g.TotalFertEarn.ToString("0.##", CultureInfo.InvariantCulture));
                 sb.AppendLine("沼气累计收入=" + g.BiogasEarn.ToString("0.##", CultureInfo.InvariantCulture));
                 sb.AppendLine("品牌肉已售=" + (g.BrandSold ? "1" : "0"));
+                // v2.3 育种深化：品系进度与精液账本
+                StringBuilder lp = new StringBuilder();
+                foreach (KeyValuePair<string, int> kv in g.LineProgress)
+                {
+                    if (lp.Length > 0) lp.Append(";");
+                    lp.Append(kv.Key + ":" + kv.Value.ToString());
+                }
+                sb.AppendLine("品系进度=" + lp.ToString());
+                sb.AppendLine("已育成系=" + string.Join(";", g.LineDone.ToArray()));
+                sb.AppendLine("精液累计收入=" + g.SemenEarn.ToString("0.##", CultureInfo.InvariantCulture));
+                sb.AppendLine("精液次数=" + g.SemenCount.ToString());
+                sb.AppendLine("[系谱]");
+                sb.AppendLine("# 编号|名字|品种|公母|长势基因|体质基因|肉质基因|父|母|杂交");
+                for (int i = 0; i < g.StudOrder.Count; i++)
+                {
+                    StudRecord r;
+                    if (!g.Studbook.TryGetValue(g.StudOrder[i], out r)) continue;
+                    sb.AppendLine(r.Id.ToString() + "|" + r.Name + "|" + r.Breed + "|" + (r.Male ? "1" : "0") + "|" +
+                        r.G.ToString("0.###", CultureInfo.InvariantCulture) + "|" + r.B.ToString("0.###", CultureInfo.InvariantCulture) + "|" +
+                        r.M.ToString("0.###", CultureInfo.InvariantCulture) + "|" + r.SireId.ToString() + "|" + r.ParentId.ToString() + "|" + r.Hybrid.ToString());
+                }
+                sb.AppendLine("[系谱结束]");
                 sb.AppendLine("[加工]");
                 sb.AppendLine("# 编号|产品|投料kg|剩余天");
                 if (g.Batches != null)
@@ -247,7 +269,9 @@ namespace PigTycoon
                         p.MeatGene.ToString("0.###", CultureInfo.InvariantCulture) + "|" +
                         p.ParentId.ToString() + "|" + p.SireId.ToString() + "|" + p.PartnerId.ToString() + "|" +
                         string.Join("/", p.HealthLog.ToArray()) + "|" +
-                        p.InsuredDaysLeft.ToString("0.###", CultureInfo.InvariantCulture));
+                        p.InsuredDaysLeft.ToString("0.###", CultureInfo.InvariantCulture) + "|" +
+                        p.Hybrid.ToString() + "|" +
+                        p.SemenCooldown.ToString("0.###", CultureInfo.InvariantCulture));
                 }
                 sb.AppendLine("[猪栏结束]");
                 sb.AppendLine("[日报]");
@@ -354,6 +378,7 @@ namespace PigTycoon
                 List<string> futLines = new List<string>();
                 List<string> staffLines = new List<string>();
                 List<string> procLines = new List<string>();
+                List<string> studLines = new List<string>();
                 int section = 0;
 
                 for (int i = 0; i < lines.Length; i++)
@@ -378,6 +403,8 @@ namespace PigTycoon
                     if (t == "[雇工结束]") { section = 0; continue; }
                     if (t == "[加工]") { section = 9; continue; }
                     if (t == "[加工结束]") { section = 0; continue; }
+                    if (t == "[系谱]") { section = 10; continue; }
+                    if (t == "[系谱结束]") { section = 0; continue; }
                     if (t == "[日志]") { section = 2; continue; }
                     if (t == "[日志结束]") { section = 0; continue; }
                     if (t.StartsWith("#")) continue;
@@ -391,6 +418,7 @@ namespace PigTycoon
                     if (section == 7) { futLines.Add(t); continue; }
                     if (section == 8) { staffLines.Add(t); continue; }
                     if (section == 9) { procLines.Add(t); continue; }
+                    if (section == 10) { studLines.Add(t); continue; }
                     int eq = t.IndexOf('=');
                     if (eq > 0)
                     {
@@ -497,6 +525,12 @@ namespace PigTycoon
                     if (parts.Length > 21) p.InsuredDaysLeft = Num2(parts[21], 0);
                     if (p.InsuredDaysLeft < 0) p.InsuredDaysLeft = 0;
                     if (p.InsuredDaysLeft > Cfg.InsDays) p.InsuredDaysLeft = Cfg.InsDays;
+                    // 第 23/24 列：杂交标记与采精冷却（v2.3 起）
+                    if (parts.Length > 22) p.Hybrid = Int2(parts[22], 0);
+                    if (p.Hybrid < 0 || p.Hybrid > 2) p.Hybrid = 0;
+                    if (parts.Length > 23) p.SemenCooldown = Num2(parts[23], 0);
+                    if (p.SemenCooldown < 0) p.SemenCooldown = 0;
+                    if (p.SemenCooldown > Cfg.SemenCooldown) p.SemenCooldown = Cfg.SemenCooldown;
                     if (p.Personality < 0 || p.Personality >= Pig.TraitName.Length) p.Personality = 0;
                     if (p.GrowthGene <= 0) p.GrowthGene = 1.0;
                     if (p.BodyGene <= 0) p.BodyGene = 1.0;
@@ -691,6 +725,45 @@ namespace PigTycoon
                     b.DaysLeft = Int2(bp[3], 0);
                     if (b.Product < 0 || b.Product > 2 || b.KgIn <= 0 || b.DaysLeft <= 0) continue;
                     g.Batches.Add(b);
+                }
+                // v2.3 育种深化：品系与系谱
+                string lineProg = d.ContainsKey("品系进度") ? d["品系进度"] : "";
+                if (lineProg.Length > 0)
+                {
+                    string[] lps = lineProg.Split(';');
+                    for (int i = 0; i < lps.Length; i++)
+                    {
+                        int colon = lps[i].IndexOf(':');
+                        if (colon <= 0) continue;
+                        string breed = lps[i].Substring(0, colon);
+                        int cnt = Int2(lps[i].Substring(colon + 1), 0);
+                        if (breed.Length > 0 && cnt > 0) g.LineProgress[breed] = cnt;
+                    }
+                }
+                string lineDone = d.ContainsKey("已育成系") ? d["已育成系"] : "";
+                if (lineDone.Length > 0)
+                {
+                    string[] lds = lineDone.Split(';');
+                    for (int i = 0; i < lds.Length; i++)
+                        if (lds[i].Length > 0 && !g.LineDone.Contains(lds[i])) g.LineDone.Add(lds[i]);
+                }
+                g.SemenEarn = Num(d, "精液累计收入", 0);
+                g.SemenCount = Int(d, "精液次数", 0);
+                for (int i = 0; i < studLines.Count; i++)
+                {
+                    string[] rp = studLines[i].Split('|');
+                    if (rp.Length < 9) continue;
+                    StudRecord r = new StudRecord();
+                    int rid; if (!int.TryParse(rp[0], out rid)) continue;
+                    r.Id = rid; r.Name = rp[1]; r.Breed = rp[2]; r.Male = rp[3] == "1";
+                    r.G = Num2(rp[4], 1); r.B = Num2(rp[5], 1); r.M = Num2(rp[6], 1);
+                    r.SireId = Int2(rp[7], 0); r.ParentId = Int2(rp[8], 0);
+                    r.Hybrid = rp.Length > 9 ? Int2(rp[9], 0) : 0;
+                    if (r.Name.Length == 0 || r.Breed.Length == 0) continue;
+                    if (g.Studbook.ContainsKey(r.Id)) continue;
+                    g.Studbook[r.Id] = r;
+                    g.StudOrder.Add(r.Id);
+                    if (g.StudOrder.Count > 200) { g.Studbook.Remove(g.StudOrder[0]); g.StudOrder.RemoveAt(0); }
                 }
             string ptype;
             if (d.TryGetValue("采购类型", out ptype) && ptype != null && ptype.Length > 0 && Cfg.GetPurchaseType(ptype) != null)

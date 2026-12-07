@@ -1637,6 +1637,95 @@ namespace PigTycoon
         }
     }
 
+    // v2.3 系谱：三代血脉树 + 品系进度 + 采精出售
+    public class PedigreeDialog : DarkDialog
+    {
+        private ComboBox pick;
+        private Label tree, lineInfo;
+        private Button bSemen;
+        private Pig sel;
+
+        public PedigreeDialog(GameState g, Action after)
+            : base(g, after, "系谱 · 血脉 / 品系 / 采精", 760, 660)
+        {
+            Body.Controls.Add(Line("档案 " + G.Studbook.Count + " 条 · 品系育成 " + G.LineDone.Count + " 个", 9.5f, Color.FromArgb(242, 193, 78), true));
+
+            Panel top = Card(70);
+            Put(top, "选一头猪查三代血脉", 20, 8, 10f, Color.FromArgb(232, 240, 228), true);
+            pick = new ComboBox();
+            pick.DropDownStyle = ComboBoxStyle.DropDownList;
+            pick.FlatStyle = FlatStyle.Flat;
+            pick.BackColor = Color.FromArgb(30, 42, 34);
+            pick.ForeColor = Color.FromArgb(225, 238, 225);
+            pick.Font = new Font("Microsoft YaHei UI", 9.5f);
+            pick.Location = new Point(20, 32);
+            pick.Size = new Size(360, 28);
+            for (int i = 0; i < G.Pigs.Count; i++)
+                pick.Items.Add(G.Pigs[i].Id + " · " + G.Pigs[i].Name + " · " + G.Pigs[i].Breed);
+            if (pick.Items.Count > 0) pick.SelectedIndex = 0;
+            pick.SelectedIndexChanged += new EventHandler(delegate(object s, EventArgs e) { UpdateTree(); });
+            top.Controls.Add(pick);
+            bSemen = Button(top, "采精出售", ContentWidth - 180, 28, 160, 32, delegate
+            {
+                if (sel == null) { Warn("先选一头猪"); return; }
+                string err = G.SellSemen(sel);
+                if (err != null) { Warn(err); return; }
+                UpdateTree(); Changed();
+            }, Color.FromArgb(96, 84, 52));
+            Body.Controls.Add(top);
+
+            Panel treeCard = Card(210);
+            Put(treeCard, "三代系谱", 20, 8, 10.5f, Color.FromArgb(232, 240, 228), true);
+            tree = Put(treeCard, "", 20, 32, 9.5f, Color.FromArgb(200, 214, 200), false);
+            Body.Controls.Add(treeCard);
+
+            Panel lineCard = Card(180);
+            Put(lineCard, "品系育成（同品种·非近亲·潜力 ≥1.08 的后代满 5 头）", 20, 8, 10f, Color.FromArgb(232, 240, 228), true);
+            lineInfo = Put(lineCard, "", 20, 32, 9f, Color.FromArgb(200, 214, 200), false);
+            Body.Controls.Add(lineCard);
+
+            FootButton("关闭", delegate { Close(); });
+            UpdateTree();
+        }
+
+        private void UpdateTree()
+        {
+            sel = null;
+            if (pick.SelectedIndex >= 0 && pick.SelectedIndex < G.Pigs.Count) sel = G.Pigs[pick.SelectedIndex];
+            if (sel == null) { tree.Text = "栏里还没有猪"; bSemen.Enabled = false; }
+            else
+            {
+                string t = "本人：" + sel.Name + "（" + sel.Breed + "·" + sel.HybridText + "·潜力 " + sel.Potential.ToString("0.00") + " " + sel.StarText + "）\r\n";
+                t += "├ 父：" + G.StudLine(sel.SireId) + "\r\n";
+                string fg = "不详", fm = "不详";
+                StudRecord sr;
+                if (sel.SireId > 0 && G.Studbook.TryGetValue(sel.SireId, out sr)) { fg = G.StudLine(sr.SireId); fm = G.StudLine(sr.ParentId); }
+                else for (int i = 0; i < G.Pigs.Count; i++) if (G.Pigs[i].Id == sel.SireId) { fg = G.StudLine(G.Pigs[i].SireId); fm = G.StudLine(G.Pigs[i].ParentId); }
+                t += "│   ├ 祖父：" + fg + "\r\n│   └ 祖母：" + fm + "\r\n";
+                t += "└ 母：" + G.StudLine(sel.ParentId) + "\r\n";
+                string mg = "不详", mm = "不详";
+                StudRecord dr;
+                if (sel.ParentId > 0 && G.Studbook.TryGetValue(sel.ParentId, out dr)) { mg = G.StudLine(dr.SireId); mm = G.StudLine(dr.ParentId); }
+                else for (int i = 0; i < G.Pigs.Count; i++) if (G.Pigs[i].Id == sel.ParentId) { mg = G.StudLine(G.Pigs[i].SireId); mm = G.StudLine(G.Pigs[i].ParentId); }
+                t += "    ├ 外祖父：" + mg + "\r\n    └ 外祖母：" + mm;
+                tree.Text = t;
+                bool can = sel.Male && sel.IsMature && !sel.Sick && sel.Health >= 50 && sel.Potential >= Cfg.SemenMinPotential && sel.SemenCooldown <= 0;
+                bSemen.Enabled = can;
+                bSemen.Text = sel.SemenCooldown > 0 ? "冷却 " + sel.SemenCooldown.ToString("0.0") + " 天" : "采精出售 " + Cfg.Money(Cfg.SemenBase * sel.Potential);
+            }
+
+            string li = "";
+            for (int i = 0; i < Cfg.Breeds.Length; i++)
+            {
+                string bn = Cfg.Breeds[i].Name;
+                int n = G.LineOf(bn);
+                bool done = G.HasLine(bn);
+                li += (done ? "★ " : "· ") + bn + "  " + (done ? "已育成（售价 ×1.06）" : n + "/" + Cfg.LineGoal) + "\r\n";
+            }
+            lineInfo.Text = li.TrimEnd();
+        }
+    }
+
     public class EventCardDialog : DarkDialog
     {
         private Panel card;

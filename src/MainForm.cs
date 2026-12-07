@@ -764,6 +764,7 @@ namespace PigTycoon
             Button bFin = MakeChip("金融", delegate { OpenFinance(); }, Color.FromArgb(240, 190, 90));
             Button bStaff = MakeChip("雇工", delegate { OpenStaff(); }, Color.FromArgb(150, 200, 240));
             Button bProc = MakeChip("加工", delegate { OpenProcess(); }, Color.FromArgb(226, 168, 120));
+            Button bPed = MakeChip("系谱", delegate { OpenPedigree(); }, Color.FromArgb(200, 160, 220));
 
             nav.Controls.Add(bOffer, 0, 0);
             nav.Controls.Add(bEpi, 1, 0);
@@ -775,6 +776,7 @@ namespace PigTycoon
             nav.Controls.Add(bFin, 2, 1);
             nav.Controls.Add(bStaff, 3, 1);
             nav.Controls.Add(bProc, 4, 1);
+            nav.Controls.Add(bPed, 0, 2);
             nav.Controls.Add(bDay, 3, 2);
             nav.Controls.Add(bAch, 4, 2);
 

@@ -304,7 +304,7 @@ namespace PigTycoon
         public const double StartFeed = 100.0;
         public const double BaseFeedPrice = 3.5;
         public const int MaxOfflineHours = 8;
-        public const string Version = "2.2";
+        public const string Version = "2.3";
 
         // ---- 四季：1 游戏年 = 160 天（与猪周期同长），每季 40 天 ----
         // 现实锚点：猪最适 18~22℃，>28℃ 热应激减食，冬季呼吸道与腹泻高发
@@ -493,7 +493,9 @@ namespace PigTycoon
             new OfferType("breeder", "种猪场来引种", "种猪", 2, 14, 1.45, 2, 3, 1, 0, 0.6, false,
                 "看中的是品相好的小猪，按头论价，一头顶好几头肉猪。"),
             new OfferType("sowfarm", "母猪场补后备", "后备母猪", 4, 18, 1.25, 2, 4, 1, 5, 0.5, false,
-                "专挑没配过的小母猪，买回去做后备母猪。")
+                "专挑没配过的小母猪，买回去做后备母猪。"),
+            new OfferType("auction", "种猪拍卖会", "拍卖种猪", 2, 8, 1.6, 2, 3, 1, 25, 0.8, false,
+                "季度拍卖会，品相好的小猪能拍出高价，声誉 25 以上才收得到请柬。")
         };
 
         public static OfferType GetOfferType(string id)
@@ -802,8 +804,30 @@ public static PurchaseType GetPurchaseType(string id)
             new BreedInfo("白猪", 1200, 22.0, 7.0, 130.0, 0, "长势飞快的大路货，走量最稳。", unchecked((int)0xFFE6D6C2)),
             new BreedInfo("花猪", 2000, 30.0, 6.5, 125.0, 12, "花纹漂亮卖相好，能卖出溢价。", unchecked((int)0xFFD9A9A0)),
             new BreedInfo("黑猪", 3000, 42.0, 6.0, 120.0, 30, "肉质紧实价坚挺，养殖户的心头好。", unchecked((int)0xFF6B5B54)),
-            new BreedInfo("藏香猪", 3400, 70.0, 4.5, 80.0, 55, "高原贵族，出栏慢但一头顶三头。", unchecked((int)0xFF8A6A4F))
+            new BreedInfo("藏香猪", 3400, 70.0, 4.5, 80.0, 55, "高原贵族，出栏慢但一头顶三头。", unchecked((int)0xFF8A6A4F)),
+            new BreedInfo("长白猪", 2200, 24.0, 7.5, 128.0, 25, "母系良种，产仔多，做杂交母本最合适。", unchecked((int)0xFFF0EAE0)),
+            new BreedInfo("杜洛克", 2600, 26.0, 8.5, 135.0, 35, "终端父本，长势猛，配杂交母猪出三元猪。", unchecked((int)0xFFC87941))
         };
+
+        // 产仔数：长白多胎、杜洛克偏少，其余 2~4（现实长白窝产仔 12+，游戏压缩）
+        public static void Litter(string breed, Random rnd, out int lo, out int hi)
+        {
+            if (breed == "长白猪") { lo = 3; hi = 5; }
+            else if (breed == "杜洛克") { lo = 2; hi = 3; }
+            else { lo = 2; hi = 4; }
+        }
+
+        // ---- v2.3 育种深化 ----
+        public const int LineGoal = 5;             // 同品种优质后代满 5 头育成品系
+        public const double LinePotential = 1.08;  // 计入品系进度的最低潜力
+        public const double LineSellMul = 1.06;    // 品系售价加成
+        public const double LineOfferMul = 1.05;   // 品系种猪报价加成
+        public const double SemenBase = 300.0;     // 采精基础价 × 潜力
+        public const double SemenMinPotential = 1.10;
+        public const double SemenCooldown = 5.0;   // 每头公猪采精冷却天数
+        public const double HybridGrowth1 = 1.06;  // 二元杂交长势
+        public const double HybridGrowth2 = 1.10;  // 三元杂交长势
+        public const double HybridBody = 1.04;     // 杂交抗病
 
         public static readonly AchInfo[] Achievements = new AchInfo[]
         {
@@ -831,6 +855,9 @@ public static PurchaseType GetPurchaseType(string id)
             new AchInfo("process1", "第一挂腊肉", "完成第一批深加工"),
             new AchInfo("biogas", "沼气点亮", "建成沼气池（粪污设施 4 级）"),
             new AchInfo("brand", "品牌肉", "卖出过品牌冷鲜肉"),
+            new AchInfo("hybrid1", "三元杂交", "育成第一头三元杂交猪"),
+            new AchInfo("line1", "自成一家", "育成第一个品系"),
+            new AchInfo("semen1", "第一份精液订单", "完成一次采精出售"),
         };
 
         // ---- 生长三段：保育期最快，育肥后期料肉比变差、增重放缓 ----

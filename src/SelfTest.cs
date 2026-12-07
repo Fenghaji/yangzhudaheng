@@ -74,6 +74,8 @@ namespace PigTycoon
             TestProcess();
             TestCircular();
             TestProcessSave();
+            TestBreeding2();
+            TestBreedingSave();
 
             sb.AppendLine();
             sb.AppendLine("==================================");
@@ -948,7 +950,7 @@ namespace PigTycoon
             }
 
             // 报价的类型表本身
-            Check("报价类型共六种", Cfg.OfferTypes.Length == 6, Cfg.OfferTypes.Length.ToString());
+            Check("报价类型共七种", Cfg.OfferTypes.Length == 7, Cfg.OfferTypes.Length.ToString());
             Check("屠宰场价高于散户", Cfg.GetOfferType("slaughter").Mul > Cfg.GetOfferType("trader").Mul,
                 Cfg.GetOfferType("slaughter").Mul.ToString("0.00") + " vs " + Cfg.GetOfferType("trader").Mul.ToString("0.00"));
             Check("屠宰场要整批", Cfg.GetOfferType("slaughter").MinCount >= 3, Cfg.GetOfferType("slaughter").MinCount.ToString());
@@ -1811,7 +1813,7 @@ namespace PigTycoon
         {
             Section("成就");
             GameState g = new GameState();
-            Check("成就数量为 24", Cfg.Achievements.Length == 24, Cfg.Achievements.Length.ToString());
+            Check("成就数量为 27", Cfg.Achievements.Length == 27, Cfg.Achievements.Length.ToString());
             Check("开局没有成就", g.AchCount == 0, g.AchCount.ToString());
             Check("成就 id 唯一", UniqueAchIds(), null);
 
@@ -2376,6 +2378,151 @@ namespace PigTycoon
             System.IO.File.WriteAllText(old, "=== 养猪大亨 存档 v1.9 ===\r\n金币=6000\r\n[猪栏]\r\n[猪栏结束]\r\n=== 存档结束 ===\r\n");
             GameState o = SaveSystem.Load(old, out off, out err);
             Check("旧档无加工", o != null && o.ProcessLv == 0 && o.Batches.Count == 0 && o.FertKg == 0, err);
+        }
+
+        // ================= v2.3 育种深化 =================
+
+        static void TestBreeding2()
+        {
+            Section("育种深化");
+            Check("品种扩到 7 个", Cfg.Breeds.Length == 7, Cfg.Breeds.Length.ToString());
+            Check("长白猪可查", Cfg.GetBreed("长白猪").Name == "长白猪", null);
+            Check("杜洛克长势 8.5", Math.Abs(Cfg.GetBreed("杜洛克").GrowthPerDay - 8.5) < 0.01, null);
+            int lo, hi;
+            Cfg.Litter("长白猪", new Random(1), out lo, out hi);
+            Check("长白产仔 3~5", lo == 3 && hi == 5, lo + "~" + hi);
+            Cfg.Litter("土猪", new Random(1), out lo, out hi);
+            Check("土猪产仔 2~4", lo == 2 && hi == 4, null);
+            Check("拍卖会买家存在", Cfg.GetOfferType("auction") != null && Math.Abs(Cfg.GetOfferType("auction").Mul - 1.6) < 0.01, null);
+
+            // 杂交优势乘数
+            Pig h = Pig.Create(1, "长白猪", new Random(2), true);
+            Check("纯种无加成", Math.Abs(h.HybridGrowth - 1.0) < 0.001, null);
+            h.Hybrid = 1;
+            Check("二元长势 ×1.06", Math.Abs(h.HybridGrowth - 1.06) < 0.001, h.HybridGrowth.ToString("0.00"));
+            h.Hybrid = 2;
+            Check("三元长势 ×1.10", Math.Abs(h.HybridGrowth - 1.10) < 0.001, null);
+            Check("杂交抗病 ×1.04", Math.Abs(h.HybridSickMul - 1.0 / 1.04) < 0.001, null);
+
+            // 真实杂交产仔：杜洛克公 × 长白母 → 二元；二元母 × 杜洛克 → 三元
+            GameState g = CalmGame();
+            g.Money = 200000;
+            g.Reputation = 60;
+            g.PenLevel = 3;
+            g.Clinic = 3; g.BioIsolate = true; g.BioLockdown = true;
+            g.Disinfect = 200; g.Vaccine = 200;
+            g.BuyPig("杜洛克");
+            g.BuyPig("长白猪");
+            Pig boar = g.Pigs[0], sow = g.Pigs[1];
+            boar.Male = true; boar.AgeDays = 6; boar.Health = 95; boar.VaxDaysLeft = 30;
+            sow.Male = false; sow.AgeDays = 6; sow.Health = 95; sow.VaxDaysLeft = 30;
+            Check("配种成功", g.Mate(boar, sow) == null, null);
+            g.Advance(1440 * 7, true);
+            bool anyHybrid = false;
+            Pig hybridDaughter = null;
+            for (int i = 0; i < g.Pigs.Count; i++)
+            {
+                if (g.Pigs[i].Hybrid >= 1) anyHybrid = true;
+                if (g.Pigs[i].Hybrid == 1 && !g.Pigs[i].Male && hybridDaughter == null) hybridDaughter = g.Pigs[i];
+            }
+            string dbg = "born=" + g.TotalBorn + " pigs=" + g.Pigs.Count;
+            for (int i = 0; i < g.Pigs.Count; i++) dbg += " [" + g.Pigs[i].Breed + " H" + g.Pigs[i].Hybrid + " " + (g.Pigs[i].Male ? "公" : "母") + "]";
+            Check("跨品种产仔记二元杂交", anyHybrid, dbg);
+            if (hybridDaughter != null)
+            {
+                hybridDaughter.AgeDays = 7;
+                boar.AgeDays = 20;
+                string err = g.Mate(boar, hybridDaughter);
+                if (err == null)
+                {
+                    g.Advance(1440 * 7, true);
+                    bool anyTri = false;
+                    for (int i = 0; i < g.Pigs.Count; i++) if (g.Pigs[i].Hybrid >= 2) anyTri = true;
+                    Check("三元杂交育成", anyTri, null);
+                    Check("三元杂交成就", g.HasAch("hybrid1"), null);
+                }
+            }
+
+            // 系谱归档：卖猪留血脉
+            GameState a = CalmGame();
+            a.Money = 10000;
+            a.BuyPig("土猪");
+            Pig ap = a.Pigs[0];
+            ap.Weight = ap.Info.TargetWeight;
+            int aid = ap.Id;
+            a.SellPig(ap);
+            Check("卖猪进系谱档案", a.Studbook.ContainsKey(aid), null);
+            Check("系谱查询含已离栏", a.StudLine(aid).Contains("已离栏"), a.StudLine(aid));
+            Check("查无此猪返回不详", a.StudLine(99999) == "不详", null);
+
+            // 品系售价与种猪报价加成
+            GameState l = CalmGame();
+            l.Money = 10000;
+            l.BuyPig("土猪");
+            l.Pigs[0].Weight = l.Pigs[0].Info.TargetWeight;
+            double v0 = l.SellValue(l.Pigs[0]);
+            l.LineDone.Add("土猪");
+            Check("品系售价 ×1.06", Math.Abs(l.SellValue(l.Pigs[0]) / v0 - 1.06) < 0.001, (l.SellValue(l.Pigs[0]) / v0).ToString("0.000"));
+            Offer br = new Offer(Cfg.GetOfferType("breeder"));
+            Pig piglet = Pig.Create(50, "土猪", new Random(3), true);
+            GameState l2 = CalmGame();
+            double ov0 = l2.OfferValue(br, piglet);
+            l2.LineDone.Add("土猪");
+            Check("品系种猪报价 ×1.05", Math.Abs(l2.OfferValue(br, piglet) / ov0 - 1.05) < 0.001, (l2.OfferValue(br, piglet) / ov0).ToString("0.000"));
+
+            // 采精
+            GameState s = CalmGame();
+            s.Money = 10000;
+            s.BuyPig("土猪");
+            Pig bp = s.Pigs[0];
+            bp.Male = true;
+            bp.Weight = bp.Info.TargetWeight;
+            bp.AgeDays = 10;
+            bp.GrowthGene = 1.12; bp.BodyGene = 1.12; bp.MeatGene = 1.12;
+            Check("采精成功", s.SellSemen(bp) == null, null);
+            Check("采精收入 300×潜力", Math.Abs(s.SemenEarn - 300 * bp.Potential) < 0.01, s.SemenEarn.ToString("0"));
+            Check("采精冷却 5 天", Math.Abs(bp.SemenCooldown - 5) < 0.01, null);
+            Check("冷却中再采被拒", s.SellSemen(bp) != null, null);
+            Check("第一份精液订单成就", s.HasAch("semen1"), null);
+            s.Advance(1440 * 5, true);
+            Check("冷却结束可再采", bp.SemenCooldown <= 0.01, bp.SemenCooldown.ToString("0.0"));
+            Check("潜力不够被拒", s.SellSemen(Pig.Create(60, "土猪", new Random(4), true)) != null, null);
+        }
+
+        static void TestBreedingSave()
+        {
+            Section("育种存档往返");
+            GameState g = CalmGame();
+            g.Money = 10000;
+            g.Reputation = 30;
+            g.BuyPig("长白猪");
+            g.Pigs[0].Hybrid = 2;
+            g.Pigs[0].SemenCooldown = 3;
+            g.LineProgress["白猪"] = 3;
+            g.LineDone.Add("土猪");
+            g.SemenEarn = 336; g.SemenCount = 1;
+            StudRecord r = new StudRecord();
+            r.Id = 990; r.Name = "老种公"; r.Breed = "杜洛克"; r.Male = true;
+            r.G = 1.1; r.B = 1.05; r.M = 1.0; r.SireId = 980; r.ParentId = 981; r.Hybrid = 1;
+            g.Studbook[990] = r; g.StudOrder.Add(990);
+            string path = TestFile("breeding.txt");
+            string err;
+            Check("育种存档写入", SaveSystem.Save(g, path, out err), err);
+            double off;
+            GameState rr = SaveSystem.Load(path, out off, out err);
+            Check("育种存档读回", rr != null, err);
+            if (rr != null)
+            {
+                Check("杂交标记往返", rr.Pigs[0].Hybrid == 2, rr.Pigs[0].Hybrid.ToString());
+                Check("采精冷却往返", Math.Abs(rr.Pigs[0].SemenCooldown - 3) < 0.01, null);
+                Check("品系进度往返", rr.LineOf("白猪") == 3 && rr.HasLine("土猪"), null);
+                Check("精液账本往返", Math.Abs(rr.SemenEarn - 336) < 0.01 && rr.SemenCount == 1, null);
+                Check("系谱档案往返", rr.Studbook.ContainsKey(990) && rr.Studbook[990].Breed == "杜洛克" && rr.Studbook[990].Hybrid == 1, null);
+            }
+            string old = TestFile("breeding_old.txt");
+            System.IO.File.WriteAllText(old, "=== 养猪大亨 存档 v1.9 ===\r\n金币=6000\r\n[猪栏]\r\n[猪栏结束]\r\n=== 存档结束 ===\r\n");
+            GameState o = SaveSystem.Load(old, out off, out err);
+            Check("旧档无品系无系谱", o != null && o.LineDone.Count == 0 && o.Studbook.Count == 0, err);
         }
 
         static bool UniqueAchIds()
