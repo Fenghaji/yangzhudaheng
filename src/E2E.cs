@@ -114,6 +114,11 @@ namespace PigTycoon
             g1.Futures.Add(e2f);
             g1.InsTotalPremium = 24; g1.InsTotalPay = 600; g1.InsPayouts = 1;
             g1.Pigs[0].InsuredDaysLeft = 30;
+            // v2.1 雇工
+            g1.HireStaff(0, 2);
+            g1.HireStaff(1, 3);
+            g1.Staff[0].DaysWorked = 6;
+            g1.TotalWagePay = 880;
 
             double priceBefore = g1.MarketPrice;
             int reportsBefore = g1.Reports.Count;
@@ -151,6 +156,7 @@ namespace PigTycoon
             C("存档含贷款本金", txt.Contains("贷款本金=4000"), null);
             C("存档含期货段", txt.Contains("[期货]"), null);
             C("存档含保险账本", txt.Contains("保险累计保费=24"), null);
+            C("存档含雇工段", txt.Contains("[雇工]"), null);
 
             int pigsBefore = g1.Pigs.Count;
             string firstPig = g1.Pigs[0].Name;
@@ -194,6 +200,8 @@ namespace PigTycoon
             C("保险账本被恢复", g2.InsPayouts == 1 && Math.Abs(g2.InsTotalPay - 600) < 0.01, g2.InsPayouts.ToString());
             C("猪保期被恢复", g2.Pigs.Count > 0 && Math.Abs(g2.Pigs[0].InsuredDaysLeft - 30) < 0.01,
                 g2.Pigs.Count > 0 ? g2.Pigs[0].InsuredDaysLeft.ToString("0.0") : "none");
+            C("雇工被恢复", g2.Staff.Count == 2 && g2.Staff[0].Skill == 2 && g2.Staff[1].Role == 1, g2.Staff.Count + " 人");
+            C("工资账本被恢复", Math.Abs(g2.TotalWagePay - 880) < 0.01, g2.TotalWagePay.ToString("0"));
             f2.Close(); f2.Dispose();
             Application.DoEvents();
 

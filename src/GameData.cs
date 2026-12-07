@@ -304,7 +304,7 @@ namespace PigTycoon
         public const double StartFeed = 100.0;
         public const double BaseFeedPrice = 3.5;
         public const int MaxOfflineHours = 8;
-        public const string Version = "2.0";
+        public const string Version = "2.1";
 
         // ---- 四季：1 游戏年 = 160 天（与猪周期同长），每季 40 天 ----
         // 现实锚点：猪最适 18~22℃，>28℃ 热应激减食，冬季呼吸道与腹泻高发
@@ -349,6 +349,29 @@ namespace PigTycoon
         public const double InsDays = 40.0;
         public const double InsWaitDays = 3.0;
         public const double InsMinRatio = 0.3;
+
+        // ---- v2.1 雇工：现实月薪饲养员 4~6k / 兽医 6~9k / 场长 8~12k，按 30 天月折日薪再压缩 ----
+        public static readonly string[] StaffRoleName = new string[] { "饲养员", "兽医", "场长" };
+        public static readonly string[] StaffSkillName = new string[] { "初级", "熟练", "老师傅" };
+        public static readonly double[][] StaffWage = new double[][]
+        {
+            new double[] { 90, 126, 171 },
+            new double[] { 140, 196, 266 },
+            new double[] { 200, 280, 380 },
+        };
+        public static readonly int[] StaffSignFee = new int[] { 500, 800, 1200 };
+        public static readonly int[] StaffCap = new int[] { 3, 2, 1 };
+        public const double StaffQuitChance = 0.003;   // 每日基础离职率，场长在场减半
+        public const int StaffUnpaidLimit = 3;         // 连欠 3 天工资走人
+        public const double VetAutoHealCost = 15.0;    // 兽医巡栏药费 ¥/头
+        public const int VetHealPerDay = 4;            // 每名兽医每天最多治 4 头
+        public const double StaffFcrPerSkill = 0.03;   // 饲养员省料（取最高技能）
+        public const double StaffSickPerSkill = 0.10;  // 兽医压发病率
+        public const double StaffShieldPerSkill = 0.08;// 兽医压疫情护盾
+        public const double ManagerOfferPerSkill = 0.02;  // 场长谈价
+        public const double ManagerUpkeepPerSkill = 0.05; // 场长省维护
+        public const double ManagerRepMul = 1.15;      // 场长声誉加成
+        public const int FeederCareBonus = 8;          // 每名饲养员 +8 头人工照看容量
 
         // ---- 肉价行情：现在走「猪周期」，峰谷各约 40 天，整天数 160 天 ----
         public const double MarketMin = 0.55;
@@ -788,6 +811,8 @@ public static PurchaseType GetPurchaseType(string id)
             new AchInfo("hedge1", "第一份套保", "完成一次生猪期货交割"),
             new AchInfo("inspay", "第一笔理赔", "拿到一次政策性保险赔付"),
             new AchInfo("debtfree", "无债一身轻", "借过银行贷款并全额还清"),
+            new AchInfo("boss1", "当老板了", "雇到第一位员工"),
+            new AchInfo("fullstaff", "班子齐了", "饲养员 3 名、兽医 2 名、场长 1 名全部到位"),
         };
 
         // ---- 生长三段：保育期最快，育肥后期料肉比变差、增重放缓 ----

@@ -1397,6 +1397,142 @@ namespace PigTycoon
         }
     }
 
+    // v2.1 雇工：三个工种各一张卡，雇/辞/欠薪一目了然
+    public class StaffDialog : DarkDialog
+    {
+        private Label info;
+        private Label[] roleTitle = new Label[3];
+        private Panel[] rowsHost = new Panel[3];
+        private Button[,] hire = new Button[3, 3];
+        private string lastSig = "";
+        private Timer refresh;
+
+        private static readonly string[] RoleDesc = new string[]
+        {
+            "每人 +8 头人工照看容量；最高技能省料 3%/级，喂到 70/80/90。签约费 ¥500",
+            "压发病 10%/级，每天巡栏自动治病（药费 ¥15/头），疫情防护 8%/级。签约费 ¥800",
+            "声誉获取 ×1.15，报价 +2%/级，维护 −5%/级，员工离职率减半。签约费 ¥1,200",
+        };
+
+        public StaffDialog(GameState g, Action after)
+            : base(g, after, "雇工 · 饲养员 / 兽医 / 场长", 760, 700)
+        {
+            info = Line("", 9.5f, Color.FromArgb(242, 193, 78), true);
+            Body.Controls.Add(info);
+
+            for (int r = 0; r < 3; r++)
+            {
+                int role = r;
+                Panel card = Card(184);
+                roleTitle[r] = Put(card, "", 20, 8, 10.5f, Color.FromArgb(232, 240, 228), true);
+                Put(card, RoleDesc[r], 20, 30, 8.5f, Color.FromArgb(140, 150, 140), false);
+                rowsHost[r] = new Panel();
+                rowsHost[r].Location = new Point(20, 50);
+                rowsHost[r].Size = new Size(ContentWidth - 40, 62);
+                rowsHost[r].BackColor = Color.Transparent;
+                card.Controls.Add(rowsHost[r]);
+                for (int s = 1; s <= 3; s++)
+                {
+                    int skill = s;
+                    double wage = Cfg.StaffWage[r][s - 1];
+                    hire[r, s - 1] = Button(card, Cfg.StaffSkillName[s - 1] + " ¥" + wage.ToString("0") + "/天",
+                        20 + (s - 1) * 185, 124, 175, 36,
+                        delegate { DoHire(role, skill); }, Color.FromArgb(46, 92, 52));
+                }
+                Body.Controls.Add(card);
+            }
+
+            FootButton("关闭", delegate { Close(); });
+            UpdateAll();
+
+            refresh = new Timer();
+            refresh.Interval = 1000;
+            refresh.Tick += new EventHandler(delegate(object s, EventArgs e) { if (!IsDisposed) UpdateAll(); });
+            refresh.Start();
+            FormClosed += new FormClosedEventHandler(delegate(object s, FormClosedEventArgs e) { refresh.Stop(); refresh.Dispose(); });
+        }
+
+        private void DoHire(int role, int skill)
+        {
+            string err = G.HireStaff(role, skill);
+            if (err != null) { Warn(err); return; }
+            UpdateAll();
+            Changed();
+        }
+
+        private void DoFire(int id)
+        {
+            string err = G.FireStaff(id);
+            if (err != null) { Warn(err); return; }
+            UpdateAll();
+            Changed();
+        }
+
+        private void UpdateAll()
+        {
+            info.Text = "现金 " + Cfg.Money(G.Money) + "   ·   日薪合计 " + Cfg.Money(G.DailyWage)
+                + "   ·   人工照看容量 " + G.CareLimit + " 头   ·   累计工资 " + Cfg.Money(G.TotalWagePay);
+
+            string sig = "";
+            for (int i = 0; i < G.Staff.Count; i++)
+                sig += G.Staff[i].Id + ":" + G.Staff[i].Skill + ":" + G.Staff[i].UnpaidDays + ":" + G.Staff[i].DaysWorked + "|";
+            if (sig != lastSig)
+            {
+                lastSig = sig;
+                for (int r = 0; r < 3; r++)
+                {
+                    rowsHost[r].Controls.Clear();
+                    int row = 0;
+                    for (int i = 0; i < G.Staff.Count; i++)
+                    {
+                        Employee e = G.Staff[i];
+                        if (e.Role != r) continue;
+                        string txt = e.Name + " · " + Cfg.StaffSkillName[e.Skill - 1] + " · ¥" + e.Wage.ToString("0") + "/天 · 工龄 " + e.DaysWorked + " 天";
+                        if (e.UnpaidDays > 0) txt += " · 欠薪 " + e.UnpaidDays + "/" + Cfg.StaffUnpaidLimit;
+                        Label lb = new Label();
+                        lb.Text = txt;
+                        lb.Font = new Font("Microsoft YaHei UI", 9f);
+                        lb.ForeColor = e.UnpaidDays > 0 ? Color.FromArgb(240, 130, 115) : Color.FromArgb(200, 214, 200);
+                        lb.AutoSize = true;
+                        lb.Location = new Point(0, row * 21 + 2);
+                        rowsHost[r].Controls.Add(lb);
+                        int id = e.Id;
+                        Button fire = new Button();
+                        fire.Text = "辞退";
+                        fire.Font = new Font("Microsoft YaHei UI", 8f);
+                        fire.Size = new Size(56, 20);
+                        fire.Location = new Point(rowsHost[r].Width - 60, row * 21);
+                        fire.FlatStyle = FlatStyle.Flat;
+                        fire.FlatAppearance.BorderColor = Color.FromArgb(120, 70, 60);
+                        fire.ForeColor = Color.FromArgb(235, 160, 145);
+                        fire.BackColor = Color.FromArgb(58, 38, 34);
+                        fire.Click += new EventHandler(delegate(object s, EventArgs ev) { DoFire(id); });
+                        rowsHost[r].Controls.Add(fire);
+                        row++;
+                    }
+                    if (row == 0)
+                    {
+                        Label empty = new Label();
+                        empty.Text = "还没雇人";
+                        empty.Font = new Font("Microsoft YaHei UI", 9f);
+                        empty.ForeColor = Color.FromArgb(110, 120, 110);
+                        empty.AutoSize = true;
+                        empty.Location = new Point(0, 2);
+                        rowsHost[r].Controls.Add(empty);
+                    }
+                }
+            }
+
+            for (int r = 0; r < 3; r++)
+            {
+                int n = G.RoleCount(r);
+                roleTitle[r].Text = Cfg.StaffRoleName[r] + "  " + n + "/" + Cfg.StaffCap[r];
+                for (int s = 0; s < 3; s++)
+                    hire[r, s].Enabled = n < Cfg.StaffCap[r] && G.Money >= Cfg.StaffSignFee[r];
+            }
+        }
+    }
+
     public class EventCardDialog : DarkDialog
     {
         private Panel card;

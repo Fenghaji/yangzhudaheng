@@ -42,6 +42,18 @@ namespace PigTycoon
         public double OpenPrice;     // 开仓时市价（算浮亏用）
     }
 
+    // 一名雇工：角色决定干什么，技能决定干多好，欠薪三天就走人
+    public class Employee
+    {
+        public int Id;
+        public int Role;          // 0 饲养员 / 1 兽医 / 2 场长
+        public string Name;
+        public int Skill;         // 1 初级 / 2 熟练 / 3 老师傅
+        public int UnpaidDays;
+        public int DaysWorked;
+        public double Wage { get { return Cfg.StaffWage[Role][Skill - 1]; } }
+    }
+
     public class GameState
     {
         public double Ticks;
@@ -177,6 +189,12 @@ namespace PigTycoon
         public int InsPayouts;           // 理赔次数
         public int LastSeason;           // 上一次的季节索引，用来打换季日志
 
+        // ---- v2.1 雇工 ----
+        public List<Employee> Staff;
+        public double TotalWagePay;      // 累计发出去的工资
+        public int StaffQuit;            // 离职/欠薪走掉的人数
+        public int StaffHired;           // 累计雇过多少人
+
         public int NextId;
         public List<Pig> Pigs;
         public List<string> Logs;
@@ -270,6 +288,7 @@ namespace PigTycoon
             LoanFrozen = false;
             Futures = new List<FuturesContract>();
             LastSeason = 0;
+            Staff = new List<Employee>();
             FarmVisited.Add("plain");
             AchDone = new List<string>();
             AchNew = new List<string>();
@@ -354,7 +373,7 @@ namespace PigTycoon
         public bool StageMaxed { get { return Stage >= Cfg.StageName.Length - 1; } }
         public bool PenCapped { get { return PenLevel >= StageMaxPen; } }
         public double StageSellMul { get { return Cfg.StageSellMul[Stage]; } }
-        public double StageRepMul { get { return Cfg.StageRepMul[Stage]; } }
+        public double StageRepMul { get { return Cfg.StageRepMul[Stage] * (ManagerSkill > 0 ? Cfg.ManagerRepMul : 1.0); } }
         public double StageUpkeepMul { get { return Cfg.StageUpkeepMul[Stage]; } }
 
         public bool StageReady
@@ -722,7 +741,7 @@ namespace PigTycoon
         public double OfferRate(Offer o)
         {
             double mul = o.Contract ? 1.0 : (o.Mul * OfferDrift);
-            return Cfg.PricePerKgBase * (1.0 + Reputation * 0.005) * MarketPrice * mul;
+            return Cfg.PricePerKgBase * (1.0 + Reputation * 0.005) * MarketPrice * mul * (1.0 + Cfg.ManagerOfferPerSkill * ManagerSkill);
         }
 
         private void RefreshEligible()
@@ -1571,6 +1590,142 @@ namespace PigTycoon
             CheckAchievements();
         }
 
+        // ================= v2.1 雇工 =================
+        public int RoleCount(int role)
+        {
+            int n = 0;
+            for (int i = 0; i < Staff.Count; i++) if (Staff[i].Role == role) n++;
+            return n;
+        }
+
+        public int BestSkill(int role)
+        {
+            int s = 0;
+            for (int i = 0; i < Staff.Count; i++) if (Staff[i].Role == role && Staff[i].Skill > s) s = Staff[i].Skill;
+            return s;
+        }
+
+        public int FeederCount { get { return RoleCount(0); } }
+        public int VetCount { get { return RoleCount(1); } }
+        public int ManagerSkill { get { return BestSkill(2); } }
+        public int BestFeederSkill { get { return BestSkill(0); } }
+        public int BestVetSkill { get { return BestSkill(1); } }
+
+        // 人工照看容量：底子 10 头，每名饲养员 +8；与喂料机取较大档位，不重复叠
+        public int CareLimit { get { return ManualCareLimit + Cfg.FeederCareBonus * FeederCount; } }
+        public double StaffFcrMul { get { return 1.0 - Cfg.StaffFcrPerSkill * BestFeederSkill; } }
+        public double StaffSickMul { get { return 1.0 - Cfg.StaffSickPerSkill * BestVetSkill; } }
+        public double StaffShieldMul { get { return 1.0 - Cfg.StaffShieldPerSkill * BestVetSkill; } }
+
+        public double DailyWage
+        {
+            get
+            {
+                double w = 0;
+                for (int i = 0; i < Staff.Count; i++) w += Staff[i].Wage;
+                return w;
+            }
+        }
+
+        private static readonly string[][] StaffNames = new string[][]
+        {
+            new string[] { "老张", "李婶", "王二哥", "赵大姐", "孙师傅", "周小弟" },
+            new string[] { "刘兽医", "陈大夫", "黄医师", "吴站长" },
+            new string[] { "钱场长", "郑经理", "冯管家" },
+        };
+
+        public string HireStaff(int role, int skill)
+        {
+            if (role < 0 || role > 2) return "没有这个工种";
+            if (skill < 1 || skill > 3) return "技能等级不对";
+            if (RoleCount(role) >= Cfg.StaffCap[role]) return Cfg.StaffRoleName[role] + "最多雇 " + Cfg.StaffCap[role] + " 名";
+            int fee = Cfg.StaffSignFee[role];
+            if (Money < fee) return "签约费要 " + Cfg.Money(fee) + "，钱不够";
+            Pay(fee);
+            string[] pool = StaffNames[role];
+            string name = pool[Rnd.Next(pool.Length)];
+            for (int tries = 0; tries < 6; tries++)
+            {
+                bool used = false;
+                for (int i = 0; i < Staff.Count; i++) if (Staff[i].Name == name) used = true;
+                if (!used) break;
+                name = pool[Rnd.Next(pool.Length)];
+            }
+            Employee e = new Employee();
+            e.Id = NextId++;
+            e.Role = role;
+            e.Skill = skill;
+            e.Name = name;
+            Staff.Add(e);
+            StaffHired++;
+            AddLog("【雇工】" + name + "（" + Cfg.StaffSkillName[skill - 1] + Cfg.StaffRoleName[role] + "）来上工了，日薪 " + Cfg.Money(e.Wage) + "，签约费 " + Cfg.Money(fee));
+            CheckAchievements();
+            return null;
+        }
+
+        public string FireStaff(int id)
+        {
+            for (int i = 0; i < Staff.Count; i++)
+            {
+                if (Staff[i].Id != id) continue;
+                Employee e = Staff[i];
+                Staff.RemoveAt(i);
+                AddLog("【雇工】辞退了 " + e.Name + "（" + Cfg.StaffRoleName[e.Role] + "）");
+                return null;
+            }
+            return "找不到这名员工";
+        }
+
+        // 每日：发工资（不够就记欠薪）→ 离职判定 → 兽医巡栏自动治病
+        private void WalkStaff()
+        {
+            if (Staff.Count == 0) return;
+            double wage = DailyWage;
+            if (Money >= wage)
+            {
+                Pay(wage);
+                TotalWagePay += wage;
+                for (int i = 0; i < Staff.Count; i++) { Staff[i].UnpaidDays = 0; Staff[i].DaysWorked++; }
+            }
+            else
+            {
+                if (Money > 0) { TotalWagePay += Money; Pay(Money); }
+                for (int i = 0; i < Staff.Count; i++) Staff[i].UnpaidDays++;
+                AddLog("【雇工】账上不够发工资（需 " + Cfg.Money(wage) + "），欠薪 " + Staff[0].UnpaidDays + "/" + Cfg.StaffUnpaidLimit + " 天，再欠就走人了");
+            }
+
+            for (int i = Staff.Count - 1; i >= 0; i--)
+            {
+                Employee e = Staff[i];
+                bool unpaidOut = e.UnpaidDays >= Cfg.StaffUnpaidLimit;
+                double quitP = Cfg.StaffQuitChance * (ManagerSkill > 0 && e.Role != 2 ? 0.5 : 1.0);
+                if (unpaidOut || Rnd.NextDouble() < quitP)
+                {
+                    Staff.RemoveAt(i);
+                    StaffQuit++;
+                    AddLog(unpaidOut
+                        ? "【雇工】" + e.Name + " 被欠薪 " + e.UnpaidDays + " 天，收拾东西走了"
+                        : "【雇工】" + e.Name + "（" + Cfg.StaffRoleName[e.Role] + "）辞职了");
+                }
+            }
+
+            int healCap = VetCount * Cfg.VetHealPerDay;
+            int healed = 0;
+            for (int i = 0; i < Pigs.Count && healCap > 0; i++)
+            {
+                Pig p = Pigs[i];
+                if (!p.Sick) continue;
+                if (Money < Cfg.VetAutoHealCost) break;
+                Pay(Cfg.VetAutoHealCost);
+                p.Sick = false;
+                p.Health += 35;
+                if (p.Health > 100) p.Health = 100;
+                healCap--;
+                healed++;
+            }
+            if (healed > 0) AddLog("【雇工】兽医巡栏治好 " + healed + " 头病猪（药费 " + Cfg.Money(healed * Cfg.VetAutoHealCost) + "）");
+        }
+
         public void Advance(double minutes, bool offline)
         {
             double left = minutes;
@@ -1607,11 +1762,12 @@ namespace PigTycoon
                 int feederLv = AutoFeeder;
                 bool manual = false;
                 if (offline) feederLv = Math.Max(AutoFeeder, 1);
-                else if (feederLv == 0 && Pigs.Count <= ManualCareLimit) { feederLv = 1; manual = true; }
+                else if (feederLv == 0 && Pigs.Count <= CareLimit) { feederLv = 1; manual = true; }
                 // 买的自动喂料机只喂到设定档位；没机器时人手只管「别饿坏」，不追求喂饱
                 if (feederLv > 0 && p.Hunger < (manual ? 45.0 : 96.0))
                 {
                     double target = 55.0 + feederLv * 8.0;
+                    if (manual && BestFeederSkill > 0) target = 60.0 + BestFeederSkill * 10.0;
                     if (target > 96) target = 96;
                     if (p.Hunger < target)
                     {
@@ -1620,7 +1776,7 @@ namespace PigTycoon
                         double ratio = b.GrowthPerDay / 7.0;
                         if (ratio < 0.6) ratio = 0.6;
                         if (ratio > 1.4) ratio = 1.4;
-                        need *= Cfg.FeedPerGain(ratio) * RecipeFcr * (manual ? 0.34 : 0.34 / ManualCareLimit) * SeasonFeedMul;
+                        need *= Cfg.FeedPerGain(ratio) * RecipeFcr * StaffFcrMul * (manual ? 0.34 : 0.34 / ManualCareLimit) * SeasonFeedMul;
                         if (Feed >= need)
                         {
                             Feed -= need;
@@ -1703,7 +1859,7 @@ namespace PigTycoon
                     pDay -= Clinic * 0.004;
                     if (p.VaxDaysLeft > 0) pDay *= 0.35;
                     // 性格与体质基因：结实的扛病，急躁的爱闹毛病
-                    pDay *= p.TraitSick * (2.0 - p.BodyGene) * SeasonSickMul;
+                    pDay *= p.TraitSick * (2.0 - p.BodyGene) * SeasonSickMul * StaffSickMul;
                     if (pDay < 0.002) pDay = 0.002;
                     // 概率按天给，步长只有几分钟，这里按 dt 折算成这一步的概率
                     double pStep = pDay * (dt / Cfg.MinutesPerDay);
@@ -1782,15 +1938,22 @@ namespace PigTycoon
                 CheckAchievements();
             }
 
-            // 卡在手上就等于全场等着：日子不往下走，脏圈和冷库损耗也一起停
-            if (PendingCard != null) return;
+            // 卡在手上就等于全场等着：日子不往下走，脏圈和冷库损耗也一起停。
+            // 但离线结算不能停——中途挂卡会把后面所有日子的利息/工资/季节全吞掉，
+            // 所以离线时即时按「最稳」自动决策，让日子继续流。
+            if (PendingCard != null)
+            {
+                if (!offline) return;
+                AutoResolveCard();
+                if (PendingCard != null) return;
+            }
 
             // 清粪机没升级时，人手每天能维持基本卫生；升级后才是净收益
             // 人手每天能维持一段基本卫生，超过自动照看上限就得靠清粪机
             double cleanDrop = (1.8 + 1.1 * Pigs.Count) / Cfg.MinutesPerDay * dt * SeasonCleanMul;
             Cleanliness -= cleanDrop;
             // 人手能维持的基础卫生比自流的脏得快，机器才是净收益
-            if (Pigs.Count <= ManualCareLimit) Cleanliness += 1.4 / Cfg.MinutesPerDay * dt;
+            if (Pigs.Count <= CareLimit) Cleanliness += 1.4 / Cfg.MinutesPerDay * dt;
             Cleanliness += AutoClean * 4.0 / Cfg.MinutesPerDay * dt;
             if (Cleanliness > 100) Cleanliness = 100;
             if (Cleanliness < 0) Cleanliness = 0;
@@ -1935,6 +2098,8 @@ namespace PigTycoon
             if (FuturesDone >= 1) Unlock("hedge1");
             if (InsPayouts >= 1) Unlock("inspay");
             if (LoanTotalBorrowed > 0 && LoanPrincipal <= 0) Unlock("debtfree");
+            if (StaffHired >= 1) Unlock("boss1");
+            if (FeederCount >= 3 && VetCount >= 2 && ManagerSkill > 0) Unlock("fullstaff");
             for (int i = 0; i < Pigs.Count; i++)
             {
                 if (Pigs[i].Breed == "藏香猪") { Unlock("rare"); break; }
@@ -2083,6 +2248,7 @@ namespace PigTycoon
         private void NewDay()
         {
             double upkeep = (2.0 + Cfg.UpkeepPerPig * Pigs.Count) * StageUpkeepMul * Farm.UpkeepMul;
+            upkeep *= 1.0 - Cfg.ManagerUpkeepPerSkill * ManagerSkill;
             if (upkeep > Money) upkeep = Money;
             Pay(upkeep);
 
@@ -2118,6 +2284,7 @@ namespace PigTycoon
             WalkCoverup();
             WalkLoan();
             WalkFutures();
+            WalkStaff();
 
             // 换季日志：一年 160 天，四季各 40 天
             if (SeasonIndex != LastSeason)
@@ -2467,6 +2634,7 @@ namespace PigTycoon
             if (guard < 0.35) guard = 0.35;
             if (BioIsolate) guard *= 0.65;
             if (BioLockdown) guard *= 0.45;
+            guard *= StaffShieldMul;   // 兽医在场，扩散再压一道
             // 消毒药库存见底，猪场就是在裸奔
             if (Disinfect > 0) { guard *= 0.60; Disinfect = Math.Max(0, Disinfect - 1.5); }
             double p = baseP * guard;
@@ -2611,6 +2779,7 @@ namespace PigTycoon
             if (Suit > 0) shield *= 0.85;
             // 选址带来的病风险：山区潮湿、城郊过路车多，防护墙就得薄一层
             shield /= Farm.DiseaseMul;
+            shield *= StaffShieldMul;   // 兽医在场，中招率再压一道
             int hit = 0;
             for (int i = 0; i < Pigs.Count; i++)
             {

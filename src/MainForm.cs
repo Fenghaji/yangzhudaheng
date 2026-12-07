@@ -694,7 +694,7 @@ namespace PigTycoon
         {
             Panel bar = new Panel();
             bar.Dock = DockStyle.Top;
-            bar.Height = 104;
+            bar.Height = 136;
             bar.BackColor = Color.FromArgb(24, 30, 26);
             bar.Paint += new PaintEventHandler(delegate(object s, PaintEventArgs e)
             {
@@ -737,18 +737,19 @@ namespace PigTycoon
                 lblTableSum.Width = Math.Max(100, heading.Width - 124);
             });
 
-            // 九个高级入口独立成两行，不再和“存栏明细”及统计摘要抢同一行。
+            // 高级入口独立成三行，不再和“存栏明细”及统计摘要抢同一行。
             TableLayoutPanel nav = new TableLayoutPanel();
             nav.Location = new Point(0, 38);
             nav.Size = new Size(bar.Width, bar.Height - 38);
             nav.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             nav.ColumnCount = 5;
-            nav.RowCount = 2;
+            nav.RowCount = 3;
             nav.Padding = new Padding(12, 2, 12, 4);
             nav.BackColor = bar.BackColor;
             for (int i = 0; i < 5; i++) nav.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20f));
-            nav.RowStyles.Add(new RowStyle(SizeType.Percent, 50f));
-            nav.RowStyles.Add(new RowStyle(SizeType.Percent, 50f));
+            nav.RowStyles.Add(new RowStyle(SizeType.Percent, 33.34f));
+            nav.RowStyles.Add(new RowStyle(SizeType.Percent, 33.33f));
+            nav.RowStyles.Add(new RowStyle(SizeType.Percent, 33.33f));
             bar.Controls.Add(nav);
 
             Button bOffer = MakeChip("收猪", delegate { OpenOffers(); }, DashboardPalette.Primary);
@@ -761,6 +762,7 @@ namespace PigTycoon
             Button bDay = MakeChip("日报", delegate { OpenDaily(); }, DashboardPalette.Secondary);
             Button bAch = MakeChip("成就", delegate { OpenAchievements(); }, DashboardPalette.Opportunity);
             Button bFin = MakeChip("金融", delegate { OpenFinance(); }, Color.FromArgb(240, 190, 90));
+            Button bStaff = MakeChip("雇工", delegate { OpenStaff(); }, Color.FromArgb(150, 200, 240));
 
             nav.Controls.Add(bOffer, 0, 0);
             nav.Controls.Add(bEpi, 1, 0);
@@ -769,9 +771,10 @@ namespace PigTycoon
             nav.Controls.Add(bCard, 4, 0);
             nav.Controls.Add(bFarm, 0, 1);
             nav.Controls.Add(bWaste, 1, 1);
-            nav.Controls.Add(bDay, 2, 1);
-            nav.Controls.Add(bAch, 3, 1);
-            nav.Controls.Add(bFin, 4, 1);
+            nav.Controls.Add(bFin, 2, 1);
+            nav.Controls.Add(bStaff, 3, 1);
+            nav.Controls.Add(bDay, 3, 2);
+            nav.Controls.Add(bAch, 4, 2);
 
             host.Controls.Add(bar);
         }

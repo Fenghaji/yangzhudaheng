@@ -69,6 +69,8 @@ namespace PigTycoon
             TestFutures();
             TestInsurance();
             TestFinanceSave();
+            TestStaff();
+            TestStaffSave();
 
             sb.AppendLine();
             sb.AppendLine("==================================");
@@ -1806,7 +1808,7 @@ namespace PigTycoon
         {
             Section("成就");
             GameState g = new GameState();
-            Check("成就数量为 19", Cfg.Achievements.Length == 19, Cfg.Achievements.Length.ToString());
+            Check("成就数量为 21", Cfg.Achievements.Length == 21, Cfg.Achievements.Length.ToString());
             Check("开局没有成就", g.AchCount == 0, g.AchCount.ToString());
             Check("成就 id 唯一", UniqueAchIds(), null);
 
@@ -1867,7 +1869,7 @@ namespace PigTycoon
             Check("开局是第1年春季", g.SeasonIndex == 0 && g.YearNumber == 1 && g.SeasonName == "春", g.SeasonClock);
             g.Advance(1440.0 * 40, true);
             Check("40 天入夏", g.SeasonIndex == 1, g.SeasonClock);
-            Check("换季有日志", string.Join("|", g.Logs.ToArray()).Contains("【季节】"), null);
+            Check("换季有日志", string.Join("|", g.Logs.ToArray()).Contains("【季节】"), "day=" + g.DayNumber + " logs=" + g.Logs.Count + " last=" + (g.Logs.Count > 0 ? g.Logs[g.Logs.Count - 1] : ""));
             g.Advance(1440.0 * 40, true);
             Check("80 天入秋", g.SeasonIndex == 2, g.SeasonClock);
             g.Advance(1440.0 * 40, true);
@@ -2142,6 +2144,119 @@ namespace PigTycoon
                 Check("旧档无期货", o.Futures.Count == 0, null);
                 Check("旧档环控 0", o.Hvac == 0, null);
             }
+        }
+
+        // ================= v2.1 雇工 =================
+
+        static void TestStaff()
+        {
+            Section("雇工");
+            GameState g = CalmGame();
+            g.Money = 1000;
+            Check("开局没雇工", g.Staff.Count == 0 && g.CareLimit == 10, null);
+            Check("签约费不够被拒", g.HireStaff(2, 1) != null, null);
+            g.Money = 2000;
+            Check("雇饲养员成功", g.HireStaff(0, 1) == null, null);
+            Check("扣签约费 500", Math.Abs(g.Money - 1500) < 0.01, g.Money.ToString("0"));
+            Check("照看容量 +8", g.CareLimit == 18, g.CareLimit.ToString());
+            Check("当老板了成就", g.HasAch("boss1"), null);
+            g.Money = 10000;
+            g.HireStaff(0, 1); g.HireStaff(0, 1);
+            Check("饲养员上限 3", g.HireStaff(0, 1) != null && g.FeederCount == 3, g.FeederCount.ToString());
+            Check("非法工种被拒", g.HireStaff(5, 1) != null, null);
+            Check("非法技能被拒", g.HireStaff(1, 4) != null, null);
+
+            // 技能乘数
+            GameState s = CalmGame();
+            s.Money = 100000;
+            s.HireStaff(0, 3);
+            Check("老师傅省料 9%", Math.Abs(s.StaffFcrMul - 0.91) < 0.001, s.StaffFcrMul.ToString("0.00"));
+            s.HireStaff(1, 2);
+            Check("熟练兽医压发病 20%", Math.Abs(s.StaffSickMul - 0.80) < 0.001, s.StaffSickMul.ToString("0.00"));
+            Check("兽医疫情防护 16%", Math.Abs(s.StaffShieldMul - 0.84) < 0.001, s.StaffShieldMul.ToString("0.00"));
+            Offer o = new Offer();
+            o.TypeId = "jobber"; o.Mul = 1.0;
+            s.OfferDrift = 1.0;
+            double rateNoMgr = s.OfferRate(o);
+            s.HireStaff(2, 3);
+            Check("场长谈价 +6%", Math.Abs(s.OfferRate(o) / rateNoMgr - 1.06) < 0.001, (s.OfferRate(o) / rateNoMgr).ToString("0.000"));
+            Check("场长声誉 ×1.15", Math.Abs(s.StageRepMul - Cfg.StageRepMul[s.Stage] * 1.15) < 0.001, s.StageRepMul.ToString("0.00"));
+
+            // 班子齐了成就
+            GameState f = CalmGame();
+            f.Money = 100000;
+            f.HireStaff(0, 1); f.HireStaff(0, 1); f.HireStaff(0, 1);
+            f.HireStaff(1, 1); f.HireStaff(1, 1);
+            f.HireStaff(2, 1);
+            Check("班子齐了成就", f.HasAch("fullstaff"), null);
+            Check("日薪合计正确", Math.Abs(f.DailyWage - (90 * 3 + 140 * 2 + 200)) < 0.01, f.DailyWage.ToString("0"));
+
+            // 发工资
+            GameState w = CalmGame();
+            w.Money = 10000;
+            w.BuyPig("土猪");
+            w.HireStaff(0, 1);
+            w.Advance(1440, true);
+            Check("工资已发放", Math.Abs(w.TotalWagePay - 90) < 0.01, w.TotalWagePay.ToString("0"));
+            Check("工龄 +1", w.Staff[0].DaysWorked == 1, w.Staff[0].DaysWorked.ToString());
+            Check("欠薪归零", w.Staff[0].UnpaidDays == 0, null);
+
+            // 欠薪三天走人
+            GameState u = CalmGame();
+            u.Money = 500;
+            u.HireStaff(0, 1);   // 签约费花光
+            u.Advance(1440 * 3, true);
+            Check("欠薪三天离职", u.Staff.Count == 0 && u.StaffQuit >= 1, u.Staff.Count + "/" + u.StaffQuit);
+
+            // 兽医巡栏自动治病
+            GameState v = CalmGame();
+            v.Money = 10000;
+            v.BuyPig("土猪");
+            v.Pigs[0].Sick = true;
+            v.Pigs[0].Health = 50;
+            v.HireStaff(1, 1);
+            v.Advance(1440, true);
+            Check("兽医自动治病", v.Pigs.Count > 0 && !v.Pigs[0].Sick, v.Pigs.Count > 0 ? v.Pigs[0].Sick.ToString() : "死了");
+            Check("治病药费 15", v.TotalWagePay >= 140, null);
+
+            // 辞退
+            GameState fire = CalmGame();
+            fire.Money = 10000;
+            fire.HireStaff(0, 2);
+            int id = fire.Staff[0].Id;
+            Check("辞退成功", fire.FireStaff(id) == null && fire.Staff.Count == 0, null);
+            Check("辞退不存在的人报错", fire.FireStaff(9999) != null, null);
+        }
+
+        static void TestStaffSave()
+        {
+            Section("雇工存档往返");
+            GameState g = CalmGame();
+            g.Money = 100000;
+            g.HireStaff(0, 2);
+            g.HireStaff(1, 3);
+            g.Staff[0].UnpaidDays = 1;
+            g.Staff[0].DaysWorked = 5;
+            g.TotalWagePay = 1234;
+            g.StaffQuit = 2;
+            g.StaffHired = 4;
+            string path = TestFile("staff.txt");
+            string err;
+            Check("雇工存档写入", SaveSystem.Save(g, path, out err), err);
+            double off;
+            GameState r = SaveSystem.Load(path, out off, out err);
+            Check("雇工存档读回", r != null, err);
+            if (r != null)
+            {
+                Check("雇工数量往返", r.Staff.Count == 2, r.Staff.Count.ToString());
+                Check("工种技能往返", r.Staff[0].Role == 0 && r.Staff[0].Skill == 2 && r.Staff[1].Role == 1 && r.Staff[1].Skill == 3, null);
+                Check("欠薪工龄往返", r.Staff[0].UnpaidDays == 1 && r.Staff[0].DaysWorked == 5, null);
+                Check("工资账本往返", Math.Abs(r.TotalWagePay - 1234) < 0.01 && r.StaffQuit == 2 && r.StaffHired == 4, null);
+            }
+            string old = TestFile("staff_old.txt");
+            System.IO.File.WriteAllText(old, "=== 养猪大亨 存档 v1.9 ===\r\n金币=6000\r\n[猪栏]\r\n[猪栏结束]\r\n=== 存档结束 ===\r\n");
+            GameState o = SaveSystem.Load(old, out off, out err);
+            Check("旧档无雇工", o != null && o.Staff.Count == 0 && o.DailyWage == 0, err);
         }
 
         static bool UniqueAchIds()

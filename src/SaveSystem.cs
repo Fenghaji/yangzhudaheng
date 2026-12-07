@@ -159,6 +159,22 @@ namespace PigTycoon
                 sb.AppendLine("保险累计赔付=" + g.InsTotalPay.ToString("0.##", CultureInfo.InvariantCulture));
                 sb.AppendLine("保险赔付次数=" + g.InsPayouts.ToString());
                 sb.AppendLine("季节记录=" + g.LastSeason.ToString());
+                // v2.1 雇工账本
+                sb.AppendLine("工资累计=" + g.TotalWagePay.ToString("0.##", CultureInfo.InvariantCulture));
+                sb.AppendLine("员工离职=" + g.StaffQuit.ToString());
+                sb.AppendLine("累计雇佣=" + g.StaffHired.ToString());
+                sb.AppendLine("[雇工]");
+                sb.AppendLine("# 编号|工种|名字|技能|欠薪天|工龄");
+                if (g.Staff != null)
+                {
+                    for (int i = 0; i < g.Staff.Count; i++)
+                    {
+                        Employee e = g.Staff[i];
+                        sb.AppendLine(e.Id.ToString() + "|" + e.Role.ToString() + "|" + e.Name + "|" + e.Skill.ToString() + "|" +
+                            e.UnpaidDays.ToString() + "|" + e.DaysWorked.ToString());
+                    }
+                }
+                sb.AppendLine("[雇工结束]");
                 sb.AppendLine("[期货]");
                 sb.AppendLine("# 编号|公斤|锁价|剩余天|保证金|开仓价");
                 if (g.Futures != null)
@@ -313,6 +329,7 @@ namespace PigTycoon
                 List<string> farmLines = new List<string>();
                 List<string> manureLines = new List<string>();
                 List<string> futLines = new List<string>();
+                List<string> staffLines = new List<string>();
                 int section = 0;
 
                 for (int i = 0; i < lines.Length; i++)
@@ -333,6 +350,8 @@ namespace PigTycoon
                     if (t == "[报价结束]") { section = 0; continue; }
                     if (t == "[期货]") { section = 7; continue; }
                     if (t == "[期货结束]") { section = 0; continue; }
+                    if (t == "[雇工]") { section = 8; continue; }
+                    if (t == "[雇工结束]") { section = 0; continue; }
                     if (t == "[日志]") { section = 2; continue; }
                     if (t == "[日志结束]") { section = 0; continue; }
                     if (t.StartsWith("#")) continue;
@@ -344,6 +363,7 @@ namespace PigTycoon
                     if (section == 5) { farmLines.Add(t); continue; }
                     if (section == 6) { manureLines.Add(t); continue; }
                     if (section == 7) { futLines.Add(t); continue; }
+                    if (section == 8) { staffLines.Add(t); continue; }
                     int eq = t.IndexOf('=');
                     if (eq > 0)
                     {
@@ -592,6 +612,30 @@ namespace PigTycoon
                     f.OpenPrice = fp.Length > 5 ? Num2(fp[5], f.LockedPrice) : f.LockedPrice;
                     if (f.Kg <= 0 || f.LockedPrice <= 0 || f.DaysLeft <= 0 || f.Margin < 0) continue;
                     g.Futures.Add(f);
+                }
+                // v2.1 雇工：旧档没有就是没雇人
+                g.TotalWagePay = Num(d, "工资累计", 0);
+                g.StaffQuit = Int(d, "员工离职", 0);
+                g.StaffHired = Int(d, "累计雇佣", 0);
+                for (int i = 0; i < staffLines.Count; i++)
+                {
+                    string[] sp = staffLines[i].Split('|');
+                    if (sp.Length < 4) continue;
+                    Employee e = new Employee();
+                    int eid; if (!int.TryParse(sp[0], out eid)) continue;
+                    e.Id = eid;
+                    e.Role = Int2(sp[1], 0);
+                    e.Name = sp[2];
+                    e.Skill = Int2(sp[3], 1);
+                    e.UnpaidDays = sp.Length > 4 ? Int2(sp[4], 0) : 0;
+                    e.DaysWorked = sp.Length > 5 ? Int2(sp[5], 0) : 0;
+                    if (e.Role < 0 || e.Role > 2 || e.Skill < 1 || e.Skill > 3 || e.Name.Length == 0) continue;
+                    if (e.UnpaidDays < 0) e.UnpaidDays = 0;
+                    if (e.DaysWorked < 0) e.DaysWorked = 0;
+                    int roleN = 0;
+                    for (int j = 0; j < g.Staff.Count; j++) if (g.Staff[j].Role == e.Role) roleN++;
+                    if (roleN >= Cfg.StaffCap[e.Role]) continue;
+                    g.Staff.Add(e);
                 }
             string ptype;
             if (d.TryGetValue("采购类型", out ptype) && ptype != null && ptype.Length > 0 && Cfg.GetPurchaseType(ptype) != null)
